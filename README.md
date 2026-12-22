@@ -4,57 +4,51 @@ A minimal Debian ARM64 system for the Anbernic RG353V. The goal is to build it i
 
 ## Current status
 
-Stage 1 has reached the Debian 13 login prompt on real RG353V hardware. The successful boot uses the stock-compatible SD bootloader and Linux 4.19.172 kernel, while preserving the original Android installation on the internal eMMC.
+Stage 1 has reached the Debian 13 login prompt on real RG353V hardware from a complete, freshly built SD image. The verified image uses the publicly available February 2025 ArkOS donor's stock-compatible boot chain and Linux 4.19.172 kernel, while preserving the original Android installation on the internal eMMC. An earlier in-place conversion of a November 2023 ArkOS card was also successful.
 
 U-Boot 2025.10 and Linux 6.12.123 LTS also build successfully. The standalone mainline SD image and boot through the existing vendor loader still require hardware testing. Interactive keyboard login, Wi-Fi, SSH, Bluetooth and Wayland are future milestones.
 
-## Build Debian and the mainline kernel
+## Set up a blank SD card
 
-An ARM64 Mac with Docker Desktop, or an ARM64 Linux machine with Docker, can build the native ARM64 target. From the project directory, run the following command.
+This procedure assumes a completely empty microSD card of 16 GB or more, an ARM64 Mac with Docker Desktop (or ARM64 Linux with Docker), and the original Android installation on the RG353V's internal eMMC.
+
+The stock Android bootloader may be incompatible with a standalone mainline U-Boot SD image. To retain Android, we reuse the RG353V-compatible hardware boot files from a downloaded ArkOS image and construct a fresh Debian SD image. [ROCKNIX RG353V installation notes](https://rocknix.org/devices/anbernic/rg353pmvvs/#installation)
+
+### Download the donor
+
+Download `ArkOS_RG353V_v2.0_02092025.img.xz` for the **RG353V/RG353VS** from the [official ArkOS download page](https://github.com/christianhaitian/arkos/wiki#download-links). Verify the maintainer's published MD5 (`f8edec54d7e24cbd15878156d8a82bd0`). The SHA-256 below was calculated when preparing this project.
 
 ```sh
-./scripts/build-stage1.sh
+donor="$HOME/Downloads/ArkOS_RG353V_v2.0_02092025.img.xz"
+shasum -a 256 "$donor"
+# Expected: 14d5059ba4deb99a731f7972135f5621dd71d6b10facdaaeb6feffc431aa456f
 ```
 
-The build produces the experimental `build/rg353v-stage1.img` and its SHA-256 checksum. Downloaded sources and intermediate build files are cached in the Docker volume `anbernic-rg353v-stage1-build`. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`. The Debian package versions depend on the repositories at build time.
+Keep the donor file on the build machine. The builder reads it directly.
 
-## Reproduce the verified boot with Android on the eMMC
+### Build the SD image
 
-The RG353V with the stock Android bootloader may be unable to boot a mainline U-Boot image from SD. The verified approach reuses the SD boot chain of a compatible ArkOS card and replaces its Linux root filesystem with the Debian build. This path was tested using an RG353V ArkOS kernel from November 2023 (`4.19.172`). [ArkOS RG353V documentation](https://github.com/christianhaitian/arkos/wiki/Frequently-Asked-Questions---RG353V) · [ROCKNIX RG353V installation notes](https://rocknix.org/devices/anbernic/rg353pmvvs/#installation)
+Run the following command from the cloned project directory, substituting the donor file's actual path. Compressed `.img.xz` and extracted `.img` files are supported.
 
-The following macOS example assumes that Docker has built the project as described above, and that a compatible RG353V ArkOS SD card is inserted. Use a spare copy of the card. The installer replaces the SD card's Linux root partition and updates its boot configuration.
+```sh
+./scripts/build-stage1.sh "$donor"
+```
 
-Identify the whole-disk device with `diskutil list` and substitute its actual identifier for `/dev/disk4`.
+The result is `build/rg353v-stage1-stock-compatible.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a fresh FAT boot partition with the vendor kernel and corrected device tree, and a new ext4 Debian root partition. The original ArkOS Linux and games filesystems are omitted. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
+
+The builder checks the donor board and kernel configuration, verifies the new partition table and both filesystems, and compares the embedded boot and root data with the generated artifacts. Downloaded sources and intermediate build files are cached in Docker volume `anbernic-rg353v-stage1-build`. Debian package versions depend on the repositories at build time.
+
+### Flash the empty card
+
+On macOS, identify the blank SD card with `diskutil list` and substitute its actual whole-disk identifier for `/dev/disk4`. Run in Terminal.
 
 ```sh
 disk=/dev/disk4
 diskutil info "$disk"
-diskutil info "${disk}s4"
-
-mkdir -p build/arkos-boot-reference
-cp /Volumes/BOOT/rk3566-OC.dtb build/arkos-boot-reference/
-cp /Volumes/BOOT/extlinux/extlinux.conf build/arkos-boot-reference/
-
-root_uuid=$(sed -nE 's/.*root=UUID=([^ ]+).*/\1/p' build/arkos-boot-reference/extlinux.conf | head -n1)
-if [ -z "$root_uuid" ]; then
-  root_uuid=$(uuidgen | tr '[:upper:]' '[:lower:]')
-fi
-root_partuuid=$(diskutil info -plist "${disk}s4" | plutil -extract DiskUUID raw -o - -)
-
-docker run --rm --platform linux/arm64 \
-  --mount "type=bind,source=$PWD/scripts,target=/work/scripts,readonly" \
-  --mount "type=bind,source=$PWD/build,target=/output" \
-  --mount type=volume,source=anbernic-rg353v-stage1-build,target=/work/build \
-  -e "ROOT_UUID=$root_uuid" \
-  -e "ROOT_PARTUUID=$root_partuuid" \
-  anbernic-rg353v-builder:stage1 /work/scripts/assemble-legacy-rootfs.sh
-
-sudo ./scripts/install-legacy-stage1-macos.sh build "$disk"
+sudo ./scripts/flash-stage1-macos.sh build/rg353v-stage1-stock-compatible.img "$disk"
 ```
 
-The installer checks the removable SD device and its partition layout, verifies the image checksum, writes the Debian filesystem, verifies the written bytes, updates the FAT boot volume and ejects the card. Run it in macOS Terminal with a reader that reports the Secure Digital protocol.
-
-The boot volume retains the compatible vendor kernel and bootloader. The generated `build/legacy-boot/extlinux-mainline.conf` provides an experimental mainline kernel entry for later testing.
+The flasher checks that the target is a writable, removable Secure Digital card, verifies the image checksum, replaces its partition layout, reads back the written bytes and ejects the card. It writes the partition table last so macOS cannot mount and modify the FAT boot volume before its data is verified. The image is compact, leaving remaining card capacity unallocated for expansion later.
 
 ## Boot and test
 
@@ -73,10 +67,15 @@ The boot volume retains the compatible vendor kernel and bootloader. The generat
 - The donor DTB provides CPU operating points up to 1.992 GHz. The tested configuration limits it to 1.416 GHz as a precaution. Disabling CPU frequency scaling entirely with `cpufreq.off=1` caused continuous `cpuN policy NULL` warnings, so the verified boot uses the regular CPU frequency driver.
 - `logo.nologo` and a higher kernel log level made the console visible during diagnosis. A quiet boot hid the root-device wait behind the old ArkOS splash screen.
 - The generated ext4 filesystem disables the newer `orphan_file` feature for compatibility with the legacy kernel.
+- macOS automatically mounted the new FAT boot volume and added filesystem metadata during the first full-image verification. The loader region, Debian filesystem and individual boot files were subsequently verified independently before the successful hardware boot. The flasher now verifies the image body before publishing the partition table, keeping the FAT filesystem unmounted during that check.
 
 ## Standalone mainline image (experimental)
 
-The image from `build-stage1.sh` contains U-Boot, a FAT boot partition and the Debian ext4 root partition. Upstream U-Boot detects the RG353V display revision, and the Linux kernel build includes both panel drivers. [U-Boot RGxx3 documentation](https://docs.u-boot.org/en/latest/board/anbernic/rgxx3.html) · [Upstream Linux RG353V device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dts)
+Running `build-stage1.sh` without a donor image builds standalone mainline U-Boot, a FAT boot partition and the Debian ext4 root partition. Upstream U-Boot detects the RG353V display revision, and the Linux kernel build includes both panel drivers. [U-Boot RGxx3 documentation](https://docs.u-boot.org/en/latest/board/anbernic/rgxx3.html) · [Upstream Linux RG353V device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dts)
+
+```sh
+./scripts/build-stage1.sh
+```
 
 To flash it on a Mac, use a spare card and identify its whole-disk device. For example, if it is `/dev/disk4`, run the following command. This replaces the entire card.
 
