@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+build_dir=${BUILD_DIR:-/work/build}
+mkdir -p "$build_dir"
+build_dir=$(realpath "$build_dir")
+rootfs="$build_dir/rootfs"
+complete="$build_dir/rootfs.complete"
+
+if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
+    echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
+    exit 1
+fi
+if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
+    echo "Reusing completed root filesystem: $rootfs"
+    exit 0
+fi
+if [[ -e "$rootfs" || -e "$complete" ]]; then
+    echo "Incomplete or invalid rootfs output in $build_dir; move it aside and rerun." >&2
+    exit 1
+fi
+
+jobs=${JOBS:-$(nproc)}
+if [[ -z ${JOBS:-} && $jobs -gt 4 ]]; then
+    jobs=4
+fi
+
+# Linux longterm release from https://www.kernel.org/.
+kernel_version=6.12.123
+kernel_sha256=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
+archive="linux-$kernel_version.tar.xz"
+kernel_source="$build_dir/linux-$kernel_version"
+kernel_build="$build_dir/linux-build"
+
+if [[ ! -f "$build_dir/$archive" ]]; then
+    curl --fail --location --retry 3 --output "$build_dir/$archive.part" \
+        "https://cdn.kernel.org/pub/linux/kernel/v6.x/$archive"
+    mv "$build_dir/$archive.part" "$build_dir/$archive"
+fi
+printf '%s  %s\n' "$kernel_sha256" "$build_dir/$archive" | sha256sum --check
+if [[ ! -f "$kernel_source/Makefile" ]]; then
+    tar -xf "$build_dir/$archive" -C "$build_dir"
+fi
+mkdir -p "$kernel_build"
+
+# Start with the arm64 defaults, retaining Rockchip support. Disable the
+# other platform families and the general-purpose defconfig's bulk modules,
+# then explicitly enable the board's display, storage and input drivers.
+sed -E '/^CONFIG_ARCH_ROCKCHIP=y$/b; s/^(CONFIG_ARCH_[A-Z0-9_]+)=y$/# \1 is not set/; s/^(CONFIG_[A-Z0-9_]+)=m$/# \1 is not set/' \
+    "$kernel_source/arch/arm64/configs/defconfig" > "$kernel_build/.config"
+
+built_in=(
+    ARCH_ROCKCHIP
+    BLK_DEV_INITRD RD_GZIP PARTITION_ADVANCED EFI_PARTITION MSDOS_PARTITION
+    DEVTMPFS DEVTMPFS_MOUNT TMPFS TMPFS_POSIX_ACL EXT4_FS
+    FHANDLE AUTOFS_FS CGROUPS CGROUP_BPF SECCOMP
+    VT VT_CONSOLE FW_LOADER INPUT INPUT_EVDEV INPUT_KEYBOARD KEYBOARD_GPIO
+    INPUT_MISC INPUT_RK805_PWRKEY INPUT_JOYSTICK INPUT_TOUCHSCREEN
+    PINCTRL_ROCKCHIP GPIO_ROCKCHIP GPIOLIB
+    I2C I2C_RK3X MFD_RK8XX_I2C REGULATOR REGULATOR_RK808 REGULATOR_FIXED_VOLTAGE
+    PWM PWM_ROCKCHIP BACKLIGHT_CLASS_DEVICE BACKLIGHT_PWM COMMON_CLK_RK808
+    IOMMU_SUPPORT ROCKCHIP_IOMMU ROCKCHIP_PM_DOMAINS CMA DMA_CMA PM_DEVFREQ
+    DRM DRM_ROCKCHIP ROCKCHIP_VOP2 ROCKCHIP_DW_MIPI_DSI ROCKCHIP_DW_HDMI
+    DRM_PANEL_NEWVISION_NV3051D DRM_PANEL_SITRONIX_ST7703
+    PHY_ROCKCHIP_INNO_DSIDPHY DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE
+    FRAMEBUFFER_CONSOLE_DETECT_PRIMARY FRAMEBUFFER_CONSOLE_ROTATION
+    MMC MMC_BLOCK MMC_DW MMC_DW_ROCKCHIP MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_OF_DWCMSHC
+    PWRSEQ_SIMPLE
+    EXTCON USB_SUPPORT USB USB_XHCI_HCD USB_XHCI_PLATFORM
+    USB_EHCI_HCD USB_EHCI_HCD_PLATFORM USB_OHCI_HCD USB_OHCI_HCD_PLATFORM
+    USB_DWC3 USB_DWC3_DUAL_ROLE USB_DWC3_OF_SIMPLE USB_ROLE_SWITCH
+    PHY_ROCKCHIP_INNO_USB2 PHY_ROCKCHIP_NANENG_COMBO_PHY
+    HID HID_GENERIC USB_HID
+    NET PACKET UNIX INET IPV6 WLAN WLAN_VENDOR_REALTEK WLAN_VENDOR_BROADCOM
+    RFKILL SERIAL_8250 SERIAL_8250_DW SERIAL_DEV_BUS SERIAL_DEV_CTRL_TTYPORT
+    BT_HCIUART_SERDEV BT_HCIUART_3WIRE BT_HCIUART_RTL BT_HCIUART_BCM BT_LE BT_BREDR
+    MODULES MODULE_UNLOAD
+)
+modules=(
+    DRM_PANFROST CFG80211 MAC80211 RTW88 RTW88_8821CS BRCMFMAC
+    BT BT_HCIUART BT_HIDP BT_HCIBTUSB HID_MULTITOUCH UHID INPUT_UINPUT
+    SND SND_SOC SND_SOC_ROCKCHIP SND_SOC_ROCKCHIP_I2S_TDM SND_SOC_RK817 SND_SOC_ROCKCHIP_SPDIF
+    JOYSTICK_ADC KEYBOARD_ADC INPUT_PWM_VIBRA INPUT_JOYDEV
+    TOUCHSCREEN_HYNITRON_CSTXXX IIO IIO_BUFFER_CB IIO_MUX ROCKCHIP_SARADC
+    BATTERY_RK817 ROCKCHIP_THERMAL
+    USB_STORAGE SCSI BLK_DEV_SD
+)
+config_args=()
+for symbol in "${built_in[@]}"; do
+    config_args+=(--enable "$symbol")
+done
+for symbol in "${modules[@]}"; do
+    config_args+=(--module "$symbol")
+done
+"$kernel_source/scripts/config" --file "$kernel_build/.config" \
+    "${config_args[@]}" --set-str LOCALVERSION '-rg353v' \
+    --disable LOCALVERSION_AUTO --enable DEBUG_INFO_NONE --disable DEBUG_INFO_BTF
+
+make_kernel=(make -C "$kernel_source" O="$kernel_build" ARCH=arm64)
+"${make_kernel[@]}" olddefconfig
+
+# Fail early if Kconfig dependencies drop a driver needed to reach the prompt.
+for symbol in DRM_ROCKCHIP ROCKCHIP_VOP2 ROCKCHIP_DW_MIPI_DSI \
+    DRM_PANEL_NEWVISION_NV3051D DRM_PANEL_SITRONIX_ST7703 \
+    DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE MMC_DW_ROCKCHIP EXT4_FS USB_HID; do
+    if ! grep -qx "CONFIG_$symbol=y" "$kernel_build/.config"; then
+        echo "Required kernel configuration CONFIG_$symbol=y is missing." >&2
+        exit 1
+    fi
+done
+
+"${make_kernel[@]}" -j"$jobs" Image modules dtbs
+kernel_release=$("${make_kernel[@]}" --no-print-directory -s kernelrelease)
+
+# Build in a temporary directory, so an interrupted run cannot look complete.
+staging=$(mktemp -d "$build_dir/.rootfs.XXXXXX")
+chmod 0755 "$staging"
+cleanup_rootfs() {
+    local status=$?
+    trap - EXIT
+    local still_mounted=0
+    for directory in sys proc dev; do
+        if mountpoint -q "$staging/$directory"; then
+            if ! umount "$staging/$directory"; then
+                still_mounted=1
+            fi
+        fi
+    done
+    if (( still_mounted )); then
+        echo "Unmount the filesystems under $staging before removing that directory." >&2
+        return 1
+    fi
+    rm -rf -- "$staging"
+    return "$status"
+}
+trap cleanup_rootfs EXIT
+
+export DEBIAN_FRONTEND=noninteractive
+packages=(
+    systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
+    iproute2 iputils-ping ca-certificates less usbutils evtest
+    firmware-realtek firmware-brcm80211 wireless-regdb
+)
+debootstrap --arch=arm64 --variant=minbase --components=main,non-free-firmware \
+    --include="$(IFS=,; echo "${packages[*]}")" trixie "$staging" \
+    https://deb.debian.org/debian
+
+cat > "$staging/etc/apt/sources.list" <<'APT'
+deb https://deb.debian.org/debian trixie main non-free-firmware
+deb https://deb.debian.org/debian trixie-updates main non-free-firmware
+deb https://security.debian.org/debian-security trixie-security main non-free-firmware
+APT
+cat > "$staging/etc/fstab" <<'FSTAB'
+LABEL=rootfs / ext4 defaults,noatime 0 1
+FSTAB
+printf '%s\n' rg353v > "$staging/etc/hostname"
+cat > "$staging/etc/hosts" <<'HOSTS'
+127.0.0.1 localhost
+127.0.1.1 rg353v
+::1 localhost ip6-localhost ip6-loopback
+HOSTS
+
+chroot "$staging" useradd --create-home --shell /bin/bash --groups sudo anbernic
+printf '%s\n' 'anbernic:anbernic' | chroot "$staging" chpasswd
+chroot "$staging" chage -d 0 anbernic
+chroot "$staging" passwd -l root
+chroot "$staging" systemctl --root=/ set-default multi-user.target
+chroot "$staging" systemctl --root=/ enable getty@tty1.service
+
+mkdir -p "$staging/boot/dtbs/rockchip"
+install -m 0644 "$kernel_build/arch/arm64/boot/Image" "$staging/boot/Image"
+install -m 0644 "$kernel_build/.config" "$staging/boot/config-$kernel_release"
+install -m 0644 "$kernel_build/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dtb" \
+    "$staging/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"
+"${make_kernel[@]}" INSTALL_MOD_PATH="$staging" INSTALL_MOD_STRIP=1 modules_install
+rm -f -- "$staging/lib/modules/$kernel_release/build" "$staging/lib/modules/$kernel_release/source"
+
+# initramfs-tools resolves root=LABEL=rootfs before mounting the SD root.
+# Generate the gzip initramfs with all available storage drivers, since this
+# build container has different hardware from the target.
+printf '%s\n' 'COMPRESS=gzip' 'MODULES=most' > "$staging/etc/initramfs-tools/conf.d/rg353v"
+mount --bind /dev "$staging/dev"
+mount --bind /proc "$staging/proc"
+mount --bind /sys "$staging/sys"
+chroot "$staging" update-initramfs -c -k "$kernel_release"
+cp "$staging/boot/initrd.img-$kernel_release" "$staging/boot/initrd.img"
+umount "$staging/sys" "$staging/proc" "$staging/dev"
+
+chroot "$staging" apt-get clean
+truncate -s 0 "$staging/etc/machine-id"
+# Avoid baking the build container's resolver settings into the SD image.
+rm -f "$staging/etc/resolv.conf"
+touch "$staging/etc/resolv.conf"
+
+# These artifacts must exist and be nonempty before marking the build done.
+test -s "$staging/boot/Image"
+test -s "$staging/boot/initrd.img"
+test -s "$staging/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"
+mv "$staging" "$rootfs"
+trap - EXIT
+printf '%s\n' "$kernel_release" > "$complete"
+printf 'Root filesystem ready at %s\n' "$rootfs"
