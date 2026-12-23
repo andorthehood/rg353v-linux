@@ -6,9 +6,9 @@ A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to
 
 The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
-- The Debian login prompt and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
+- The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
-- Wi-Fi reports SDIO timeout errors. Interactive keyboard login, V1 LCD, network access, Bluetooth pairing, battery and suspend support require hardware testing.
+- The Wi-Fi adapter is detected as `wlan0`. Wi-Fi connection, V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
 
 ## Set up a blank SD card
 
@@ -73,6 +73,24 @@ The flasher checks that the target is a writable, removable Secure Digital card,
 4. Log in with username `anbernic` and temporary password `anbernic`. Choose a new password when prompted.
 5. Run `uname -a`, `cat /etc/os-release` and `lsblk` to confirm the system.
 6. Briefly press the power button or run `sudo poweroff`. Wait until both the screen and green power LED turn off before removing the card.
+
+## Connect to Wi-Fi
+
+The image includes NetworkManager, `wpa_supplicant`, `iw` and `rfkill`. Use the text-based menu to select your network and enter its password.
+
+```sh
+sudo nmtui
+```
+
+Select **Activate a connection**, choose your Wi-Fi network and enter its password. Alternatively, list nearby networks and connect from the command line.
+
+```sh
+nmcli device wifi list
+sudo nmcli --ask device wifi connect "YOUR_SSID"
+ip -br addr show wlan0
+```
+
+Replace `YOUR_SSID` with your network name. NetworkManager saves the connection so the handheld can reconnect automatically. [NetworkManager command examples](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html)
 
 ## Switch display profiles
 

@@ -17,6 +17,13 @@ kernel_patches=(
     "$script_dir/patches/rg353v-pmic-poweroff.patch"
 )
 kernel_patches_sha256=$(cat "${kernel_patches[@]}" | sha256sum | cut -d ' ' -f1)
+packages=(
+    systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
+    iproute2 iputils-ping ca-certificates less usbutils evtest
+    firmware-realtek firmware-brcm80211 wireless-regdb
+    network-manager wpasupplicant iw rfkill
+)
+rootfs_packages_sha256=$(printf '%s\n' "${packages[@]}" | sha256sum | cut -d ' ' -f1)
 
 if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
     echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
@@ -24,7 +31,8 @@ if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
 fi
 reuse_userspace=false
 if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
-    if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]]; then
+    if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]] &&
+        grep -Fxq "rootfs_packages_sha256=$rootfs_packages_sha256" "$complete"; then
         if grep -Fxq "kernel_patches_sha256=$kernel_patches_sha256" "$complete"; then
             echo "Reusing completed root filesystem: $rootfs"
             exit 0
@@ -174,11 +182,6 @@ if [[ "$reuse_userspace" == true ]]; then
     cp -a --reflink=auto "$rootfs/." "$staging/"
     rm -rf -- "$staging/usr/lib/modules/$kernel_release"
 else
-packages=(
-    systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
-    iproute2 iputils-ping ca-certificates less usbutils evtest
-    firmware-realtek firmware-brcm80211 wireless-regdb
-)
 debootstrap --arch=arm64 --variant=minbase --components=main,non-free-firmware \
     --include="$(IFS=,; echo "${packages[*]}")" trixie "$staging" \
     https://deb.debian.org/debian
@@ -204,6 +207,7 @@ chroot "$staging" chage -d 0 anbernic
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
 chroot "$staging" systemctl --root=/ enable getty@tty1.service
+chroot "$staging" systemctl --root=/ enable NetworkManager.service
 fi
 
 mkdir -p "$staging/boot/dtbs/rockchip"
@@ -242,7 +246,8 @@ test -s "$staging/lib/modules/$kernel_release/modules.dep"
 # Keep the previous cache until the new kernel, modules and initramfs have
 # all been built and installed. Publish the completion marker last.
 new_complete=$(mktemp "$build_dir/.rootfs-complete.XXXXXX")
-printf '%s\nkernel_patches_sha256=%s\n' "$kernel_release" "$kernel_patches_sha256" > "$new_complete"
+printf '%s\nkernel_patches_sha256=%s\nrootfs_packages_sha256=%s\n' \
+    "$kernel_release" "$kernel_patches_sha256" "$rootfs_packages_sha256" > "$new_complete"
 previous_rootfs=''
 if [[ -d "$rootfs" ]]; then
     previous_rootfs=$(mktemp -d "$build_dir/.rootfs-previous.XXXXXX")
