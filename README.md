@@ -70,7 +70,7 @@ The flasher checks that the target is a writable, removable Secure Digital card,
 1. Insert the card in the handheld's TF1 (system) slot.
 2. Connect a wired USB keyboard to the data/OTG USB-C port.
 3. Power on the RG353V. The Debian login prompt should appear.
-4. Log in with username `anbernic` and temporary password `anbernic`. Choose a new password when prompted.
+4. Log in with username `anbernic` and default password `anbernic`.
 5. Run `uname -a`, `cat /etc/os-release` and `lsblk` to confirm the system.
 6. Briefly press the power button or run `sudo poweroff`. Wait until both the screen and green power LED turn off before removing the card.
 
@@ -91,6 +91,24 @@ ip -br addr show wlan0
 ```
 
 Replace `YOUR_SSID` with your network name. NetworkManager saves the connection so the handheld can reconnect automatically. [NetworkManager command examples](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html)
+
+## Connect over SSH
+
+OpenSSH Server is installed and starts automatically. Host keys are generated separately on each installed system.
+
+After connecting to Wi-Fi, display the handheld's IP address.
+
+```sh
+hostname -I
+```
+
+From another computer on the same network, connect using the address shown.
+
+```sh
+ssh anbernic@192.168.1.100
+```
+
+The default password is `anbernic`. These credentials are public, so change the password with `passwd` after testing the connection.
 
 ## Pair a Bluetooth keyboard
 

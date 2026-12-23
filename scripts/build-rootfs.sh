@@ -21,7 +21,7 @@ packages=(
     systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
     iproute2 iputils-ping ca-certificates less usbutils evtest
     firmware-realtek firmware-brcm80211 wireless-regdb
-    network-manager wpasupplicant iw rfkill bluez
+    network-manager wpasupplicant iw rfkill bluez openssh-server
 )
 rootfs_packages_sha256=$(printf '%s\n' "${packages[@]}" | sha256sum | cut -d ' ' -f1)
 
@@ -203,11 +203,28 @@ HOSTS
 
 chroot "$staging" useradd --create-home --shell /bin/bash --groups sudo anbernic
 printf '%s\n' 'anbernic:anbernic' | chroot "$staging" chpasswd
-chroot "$staging" chage -d 0 anbernic
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
 chroot "$staging" systemctl --root=/ enable getty@tty1.service
-chroot "$staging" systemctl --root=/ enable NetworkManager.service bluetooth.service
+
+install -d "$staging/etc/ssh/sshd_config.d"
+cat > "$staging/etc/ssh/sshd_config.d/00-rg353v.conf" <<'SSH_CONFIG'
+PermitRootLogin no
+PasswordAuthentication yes
+SSH_CONFIG
+
+# The image uses an empty machine-id. Run Debian's key generator before
+# SSH even when systemd does not identify the boot as the first boot.
+install -d "$staging/etc/systemd/system/sshd-keygen.service.d"
+cat > "$staging/etc/systemd/system/sshd-keygen.service.d/10-rg353v.conf" <<'KEYGEN_SERVICE'
+[Unit]
+Description=Generate missing SSH host keys
+ConditionFirstBoot=
+ConditionPathIsReadWrite=/etc/ssh
+ConditionPathIsSymbolicLink=!/etc/ssh
+KEYGEN_SERVICE
+chroot "$staging" systemctl --root=/ enable \
+    NetworkManager.service bluetooth.service ssh.service sshd-keygen.service
 fi
 
 mkdir -p "$staging/boot/dtbs/rockchip"
@@ -234,6 +251,8 @@ umount "$staging/sys" "$staging/proc" "$staging/dev"
 
 chroot "$staging" apt-get clean
 truncate -s 0 "$staging/etc/machine-id"
+# Let each installed system generate its own SSH identity.
+rm -f -- "$staging"/etc/ssh/ssh_host_*_key{,.pub}
 # Avoid baking the build container's resolver settings into the SD image.
 rm -f "$staging/etc/resolv.conf"
 touch "$staging/etc/resolv.conf"
