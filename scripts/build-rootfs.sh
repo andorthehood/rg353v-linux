@@ -12,8 +12,11 @@ kernel_version=6.12.123
 expected_release="$kernel_version-rg353v"
 kernel_sha256=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-panel_patch="$script_dir/patches/rg353v-st7703-fix.patch"
-panel_patch_sha256=$(sha256sum "$panel_patch" | cut -d ' ' -f1)
+kernel_patches=(
+    "$script_dir/patches/rg353v-st7703-fix.patch"
+    "$script_dir/patches/rg353v-pmic-poweroff.patch"
+)
+kernel_patches_sha256=$(cat "${kernel_patches[@]}" | sha256sum | cut -d ' ' -f1)
 
 if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
     echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
@@ -22,7 +25,7 @@ fi
 reuse_userspace=false
 if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
     if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]]; then
-        if grep -Fxq "panel_patch_sha256=$panel_patch_sha256" "$complete"; then
+        if grep -Fxq "kernel_patches_sha256=$kernel_patches_sha256" "$complete"; then
             echo "Reusing completed root filesystem: $rootfs"
             exit 0
         fi
@@ -55,17 +58,19 @@ if [[ ! -f "$kernel_source/Makefile" ]]; then
     tar -xf "$build_dir/$archive" -C "$build_dir"
 fi
 
-# The patch fixes the ST7703 initialization sequence for the RG353V V2
-# display. A cached kernel source tree may already contain the patch.
+# Apply the display and power-off fixes. A cached source tree may already
+# contain either patch.
 patch_args=(--directory="$kernel_source" --strip=1 --batch --forward --fuzz=0)
-if patch "${patch_args[@]}" --dry-run --silent < "$panel_patch"; then
-    patch "${patch_args[@]}" < "$panel_patch"
-elif patch "${patch_args[@]}" --reverse --dry-run --silent < "$panel_patch"; then
-    echo 'The RG353V V2 display fix is already applied.'
-else
-    echo "The display patch does not match the cached kernel source: $kernel_source" >&2
-    exit 1
-fi
+for kernel_patch in "${kernel_patches[@]}"; do
+    if patch "${patch_args[@]}" --dry-run --silent < "$kernel_patch"; then
+        patch "${patch_args[@]}" < "$kernel_patch"
+    elif patch "${patch_args[@]}" --reverse --dry-run --silent < "$kernel_patch"; then
+        echo "$(basename "$kernel_patch") is already applied."
+    else
+        echo "$(basename "$kernel_patch") does not match the cached kernel source: $kernel_source" >&2
+        exit 1
+    fi
+done
 mkdir -p "$kernel_build"
 
 # Start with the arm64 defaults, retaining Rockchip support. Disable the
@@ -239,7 +244,7 @@ test -s "$staging/lib/modules/$kernel_release/modules.dep"
 # Keep the previous cache until the new kernel, modules and initramfs have
 # all been built and installed. Publish the completion marker last.
 new_complete=$(mktemp "$build_dir/.rootfs-complete.XXXXXX")
-printf '%s\npanel_patch_sha256=%s\n' "$kernel_release" "$panel_patch_sha256" > "$new_complete"
+printf '%s\nkernel_patches_sha256=%s\n' "$kernel_release" "$kernel_patches_sha256" > "$new_complete"
 previous_rootfs=''
 if [[ -d "$rootfs" ]]; then
     previous_rootfs=$(mktemp -d "$build_dir/.rootfs-previous.XXXXXX")

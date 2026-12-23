@@ -1,0 +1,27 @@
+From b6b53dc73e3eee903cf1de745266138d7a3327d8 Mon Sep 17 00:00:00 2001
+From: Chris Morgan <macromorgan@hotmail.com>
+Date: Wed, 30 Oct 2024 21:11:16 -0500
+Subject: [PATCH] arm64: dts: rockchip: Set RGxx3 PMIC as system-power-controller
+
+Allow the RK817 driver to power down the board with both older and
+mainline ARM Trusted Firmware. The PMIC has its own interrupt line.
+
+Source: https://gist.github.com/macromorgan/32277185643ae90d892c73e26d473bd9#file-0010-arm64-dts-rockchip-set-rgxx3-pmic-as-system-power-co-patch
+
+Signed-off-by: Chris Morgan <macromorgan@hotmail.com>
+---
+ arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
+--- a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
+@@ -266,7 +266,7 @@ rk817: pmic@20 {
+ 		#sound-dai-cells = <0>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&i2s1m0_mclk>, <&pmic_int_l>;
+-		wakeup-source;
++		system-power-controller;
+ 
+ 		vcc1-supply = <&vcc_sys>;
+ 		vcc2-supply = <&vcc_sys>;

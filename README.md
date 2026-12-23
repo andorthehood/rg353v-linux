@@ -6,7 +6,7 @@ A minimal Debian ARM64 system for the Anbernic RG353V. The goal is to build it i
 
 Stage 1 has reached the Debian 13 login prompt on real RG353V hardware using the patched mainline Linux 6.12.123 LTS kernel and the V2 LCD (`38 21`). The SD image uses the stock-compatible boot chain from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
-The mainline boot journal also confirms framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading. Wi-Fi still reports SDIO timeout errors, and interactive keyboard login, network access, Bluetooth pairing, power management and Wayland require testing. Standalone U-Boot 2025.10 builds successfully and remains experimental.
+The mainline boot journal also confirms framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading. A brief press of the power button now shuts down Debian and switches off the power LED. Wi-Fi still reports SDIO timeout errors, and interactive keyboard login, network access, Bluetooth pairing, battery and suspend support and Wayland require testing. Standalone U-Boot 2025.10 builds successfully and remains experimental.
 
 ## Set up a blank SD card
 
@@ -70,7 +70,7 @@ The flasher checks that the target is a writable, removable Secure Digital card,
 3. Power on the RG353V. The Debian login prompt should appear.
 4. Log in with username `anbernic` and temporary password `anbernic`. Choose a new password when prompted.
 5. Run `uname -a`, `cat /etc/os-release` and `lsblk` to confirm the system.
-6. Shut down using `sudo poweroff` before removing the card.
+6. Briefly press the power button or run `sudo poweroff`. Wait until both the screen and green power LED turn off before removing the card.
 
 ## Switch display profiles
 
@@ -97,6 +97,12 @@ Panel ID `38 21` identifies V2 (ST7703), and `30 52` identifies V1 (NV3051D). [U
 - The upstream RG353V device tree defaults to the V1 LCD. The V2 variant selects `anbernic,rg353v-panel-v2`, replaces `vdd-supply` with `vcc-supply` and `iovcc-supply`, and keeps both supplied by the existing LCD regulator, following the [upstream RG353PS device tree](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353ps.dts).
 - The ST7703 driver's V2 initialization sequence still uses two incorrect vendor register values in Linux 6.12.123. Ao Zhong's two-line fix changes `SETVCOM` to `7f 7f` and `SETPOWER_EXT` to `26 62`. Including this patch restored the V2 console on our hardware. [ROCKNIX patch](https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch)
 - The mainline PWM backlight driver synthesizes a brightness table when the device tree omits it. Copying the original vendor table and default level into the V2 DTB improved the screen brightness. The quiet profile prevents the old saved brightness value from being restored and suppresses kernel and systemd boot messages on the console.
+
+## Power-off findings
+
+- The power button triggered systemd's normal shutdown, but the green power LED stayed on until a long press. The RK817 PMIC driver was present in the kernel, while the device tree omitted the property that enables its power-off handler.
+- Chris Morgan's RGxx3 device-tree patch replaces the PMIC's `wakeup-source` property with `system-power-controller`. This gives the Linux RK817 driver control of the final power-off operation. The builder applies the patch to both display profiles. [Original patch](https://gist.github.com/macromorgan/32277185643ae90d892c73e26d473bd9#file-0010-arm64-dts-rockchip-set-rgxx3-pmic-as-system-power-co-patch)
+- Tested on the RG353V with the V2 LCD and USB power disconnected. A short power-button press from the Debian login prompt turned off both the screen and the green LED. The handheld powered on normally and shut down successfully a second time.
 
 ## Standalone mainline image (experimental)
 
