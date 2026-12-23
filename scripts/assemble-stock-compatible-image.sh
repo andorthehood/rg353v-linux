@@ -7,7 +7,7 @@ set -euo pipefail
 donor=${ARKOS_IMAGE:?Set ARKOS_IMAGE to an extracted RG353V ArkOS .img file}
 build_dir=${BUILD_DIR:-/work/build}
 output_dir=${OUTPUT_DIR:-/output}
-image_name=rg353v-stage1-stock-compatible.img
+image_name=rg353v-linux.img
 boot_profile=${BOOT_PROFILE:-mainline-v2}
 case "$boot_profile" in
     mainline-v1|mainline-v2) default_config=extlinux-$boot_profile.conf ;;

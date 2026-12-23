@@ -3,8 +3,8 @@ set -euo pipefail
 
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 output_dir="$project_dir/build"
-builder_image=anbernic-rg353v-builder:stage1
-build_volume=anbernic-rg353v-stage1-build
+builder_image=anbernic-rg353v-builder:latest
+build_volume=anbernic-rg353v-linux-build
 
 if (( $# > 1 )); then
     echo "Usage: $0 [path/to/ArkOS_RG353V.img[.xz]]" >&2

@@ -3,7 +3,7 @@ set -euo pipefail
 export LC_ALL=C
 
 if [[ $# != 2 || ! "$2" =~ ^/dev/disk[0-9]+$ ]]; then
-    echo "Usage: sudo $0 /path/to/rg353v-stage1.img /dev/diskN" >&2
+    echo "Usage: sudo $0 /path/to/rg353v-linux.img /dev/diskN" >&2
     exit 1
 fi
 

@@ -1,12 +1,14 @@
 # RG353V Linux
 
-A minimal Debian ARM64 system for the Anbernic RG353V. The goal is to build it incrementally, starting with a console and adding networking, Bluetooth input and a lightweight Wayland desktop.
+A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to a Linux login prompt from a microSD card using a patched mainline Linux 6.12 LTS kernel. This is a complete, console-oriented base system with Debian's standard package management and a reproducible image builder.
 
-## Current status
+## Hardware support
 
-Stage 1 has reached the Debian 13 login prompt on real RG353V hardware using the patched mainline Linux 6.12.123 LTS kernel and the V2 LCD (`38 21`). The SD image uses the stock-compatible boot chain from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
+The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
-The mainline boot journal also confirms framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading. A brief press of the power button now shuts down Debian and switches off the power LED. Wi-Fi still reports SDIO timeout errors, and interactive keyboard login, network access, Bluetooth pairing, battery and suspend support and Wayland require testing. Standalone U-Boot 2025.10 builds successfully and remains experimental.
+- The Debian login prompt, V2 LCD, short-press shutdown and subsequent power-on work on the tested device.
+- Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
+- Wi-Fi reports SDIO timeout errors. Interactive keyboard login, V1 LCD, network access, Bluetooth pairing, battery and suspend support require hardware testing.
 
 ## Set up a blank SD card
 
@@ -38,18 +40,18 @@ Run the following command from the cloned project directory, substituting the do
 Build with the validated V2 profile by default.
 
 ```sh
-./scripts/build-stage1.sh "$donor"
+./scripts/build-image.sh "$donor"
 ```
 
 For a V1 RG353V, select the V1 profile.
 
 ```sh
-BOOT_PROFILE=mainline-v1 ./scripts/build-stage1.sh "$donor"
+BOOT_PROFILE=mainline-v1 ./scripts/build-image.sh "$donor"
 ```
 
-The result is `build/rg353v-stage1-stock-compatible.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a FAT boot partition with Linux 6.12, an initramfs and both panel device trees, and a new ext4 Debian root partition. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
+The result is `build/rg353v-linux.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a FAT boot partition with Linux 6.12, an initramfs and both panel device trees, and a new ext4 Debian root partition. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
 
-The builder checks the donor board and boot layout, verifies the new partition table and both filesystems, and compares the embedded boot and root data with the generated artifacts. Downloaded sources and intermediate build files are cached in Docker volume `anbernic-rg353v-stage1-build`. Debian package versions depend on the repositories at build time.
+The builder checks the donor board and boot layout, verifies the new partition table and both filesystems, and compares the embedded boot and root data with the generated artifacts. Downloaded sources and intermediate build files are cached in Docker volume `anbernic-rg353v-linux-build`. Debian package versions depend on the repositories at build time.
 
 ### Flash the empty card
 
@@ -58,7 +60,7 @@ On macOS, identify the blank SD card with `diskutil list` and substitute its act
 ```sh
 disk=/dev/disk4
 diskutil info "$disk"
-sudo ./scripts/flash-stage1-macos.sh build/rg353v-stage1-stock-compatible.img "$disk"
+sudo ./scripts/flash-image-macos.sh build/rg353v-linux.img "$disk"
 ```
 
 The flasher checks that the target is a writable, removable Secure Digital card, verifies the image checksum, replaces its partition layout, reads back the written bytes and ejects the card. It writes the partition table last so macOS cannot mount and modify the FAT boot volume before its data is verified. The image is compact, leaving remaining card capacity unallocated for expansion later.
@@ -106,24 +108,16 @@ Panel ID `38 21` identifies V2 (ST7703), and `30 52` identifies V1 (NV3051D). [U
 
 ## Standalone mainline image (experimental)
 
-Running `build-stage1.sh` without a donor image builds standalone mainline U-Boot, a FAT boot partition and the Debian ext4 root partition. Upstream U-Boot detects the RG353V display revision, and the Linux kernel build includes both panel drivers. [U-Boot RGxx3 documentation](https://docs.u-boot.org/en/latest/board/anbernic/rgxx3.html) · [Upstream Linux RG353V device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dts)
+Running `build-image.sh` without a donor image builds standalone mainline U-Boot 2025.10, a FAT boot partition and the Debian ext4 root partition. Upstream U-Boot detects the RG353V display revision, and the Linux kernel build includes both panel drivers. [U-Boot RGxx3 documentation](https://docs.u-boot.org/en/latest/board/anbernic/rgxx3.html) · [Upstream Linux RG353V device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dts)
 
 ```sh
-./scripts/build-stage1.sh
+./scripts/build-image.sh
 ```
 
 To flash it on a Mac, use a spare card and identify its whole-disk device. For example, if it is `/dev/disk4`, run the following command. This replaces the entire card.
 
 ```sh
-sudo ./scripts/flash-stage1-macos.sh build/rg353v-stage1.img /dev/disk4
+sudo ./scripts/flash-image-macos.sh build/rg353v-linux-standalone.img /dev/disk4
 ```
 
-The standalone image is still an experimental alternative to the verified stock-compatible boot.
-
-## Roadmap
-
-1. Boot to a local Debian login prompt. **Verified.**
-2. Connect over Wi-Fi using SSH.
-3. Pair a Bluetooth keyboard.
-4. Improve power, audio, input and graphics support.
-5. Run Labwc and general-purpose Linux applications with a minimal Wayland session.
+The standalone image is an experimental alternative to the verified stock-compatible boot.

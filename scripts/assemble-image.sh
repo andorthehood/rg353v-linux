@@ -79,7 +79,7 @@ dd if="$boot_img" of="$disk_img" bs=4M seek=$((boot_start_mib / 4)) conv=notrunc
 dd if="$root_img" of="$disk_img" bs=4M seek=$((root_start_mib / 4)) conv=notrunc,sparse status=none
 sfdisk --verify "$disk_img"
 
-image_name=rg353v-stage1.img
+image_name=rg353v-linux-standalone.img
 cp --sparse=always "$disk_img" "$output_dir/$image_name.tmp"
 mv "$output_dir/$image_name.tmp" "$output_dir/$image_name"
 (cd "$output_dir" && sha256sum "$image_name" > "$image_name.sha256")
