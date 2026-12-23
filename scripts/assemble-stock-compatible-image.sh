@@ -111,8 +111,6 @@ if [[ "$model" != *RG353V* ]]; then
     exit 1
 fi
 
-# Persist the system journal across boots.
-install -d -m 2755 "$rootfs/var/log/journal"
 root_img="$tmp_dir/root.ext4"
 root_uuid=$(uuidgen)
 truncate -s 2784M "$root_img"

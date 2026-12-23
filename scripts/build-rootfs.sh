@@ -16,7 +16,9 @@ kernel_patches=(
     "$script_dir/patches/rg353v-st7703-fix.patch"
     "$script_dir/patches/rg353v-pmic-poweroff.patch"
 )
-kernel_patches_sha256=$(cat "${kernel_patches[@]}" | sha256sum | cut -d ' ' -f1)
+# Reuse the generic root filesystem only while its entire build recipe matches.
+recipe_sha256=$(sha256sum "$script_dir/build-rootfs.sh" "${kernel_patches[@]}" \
+    "$script_dir/alsa-rg353v.conf" "$script_dir/asound-rg353v.conf" | sha256sum | cut -d ' ' -f1)
 packages=(
     systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
     iproute2 iputils-ping ca-certificates less usbutils evtest
@@ -24,13 +26,6 @@ packages=(
     network-manager wpasupplicant iw rfkill bluez openssh-server
     alsa-utils alsa-ucm-conf systemd-timesyncd
 )
-rootfs_packages_sha256=$(printf '%s\n' "${packages[@]}" | sha256sum | cut -d ' ' -f1)
-default_user_groups='sudo,audio'
-rootfs_defaults_sha256=$( {
-    printf '%s\n' "$default_user_groups"
-    cat "$script_dir/alsa-rg353v.conf" "$script_dir/asound-rg353v.conf"
-} | sha256sum | cut -d ' ' -f1)
-
 built_in=(
     ARCH_ROCKCHIP
     BLK_DEV_INITRD RD_GZIP PARTITION_ADVANCED EFI_PARTITION MSDOS_PARTITION
@@ -56,17 +51,17 @@ built_in=(
     NET PACKET UNIX INET IPV6 WLAN WLAN_VENDOR_REALTEK WLAN_VENDOR_BROADCOM
     RFKILL SERIAL_8250 SERIAL_8250_DW SERIAL_DEV_BUS SERIAL_DEV_CTRL_TTYPORT
     BT_HCIUART_SERDEV BT_HCIUART_3WIRE BT_HCIUART_RTL BT_HCIUART_BCM BT_LE BT_BREDR
-    MODULES MODULE_UNLOAD
+    MODULES MODULE_UNLOAD SCSI
 )
 modules=(
     DRM_PANFROST CFG80211 MAC80211 RTW88 RTW88_8821CS BRCMFMAC
     BT BT_HCIUART BT_HIDP BT_HCIBTUSB HID_MULTITOUCH UHID INPUT_UINPUT
-    SND SND_SOC SND_SOC_ROCKCHIP SND_SOC_ROCKCHIP_I2S_TDM SND_SOC_RK817 SND_SOC_ROCKCHIP_SPDIF
+    SND SND_SOC SND_SOC_ROCKCHIP_I2S_TDM SND_SOC_RK817 SND_SOC_ROCKCHIP_SPDIF
     SND_SIMPLE_CARD DRM_DW_HDMI_I2S_AUDIO
     JOYSTICK_ADC KEYBOARD_ADC INPUT_PWM_VIBRA INPUT_JOYDEV
     TOUCHSCREEN_HYNITRON_CSTXXX IIO IIO_BUFFER_CB IIO_MUX ROCKCHIP_SARADC
     CHARGER_RK817 ROCKCHIP_THERMAL
-    USB_STORAGE SCSI BLK_DEV_SD
+    USB_STORAGE BLK_DEV_SD
 )
 config_args=()
 for symbol in "${built_in[@]}"; do
@@ -77,25 +72,15 @@ for symbol in "${modules[@]}"; do
 done
 config_args+=(--set-str LOCALVERSION '-rg353v' \
     --disable LOCALVERSION_AUTO --enable DEBUG_INFO_NONE --disable DEBUG_INFO_BTF)
-kernel_config_sha256=$(printf '%s\n' "${config_args[@]}" | sha256sum | cut -d ' ' -f1)
-
 if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
     echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
     exit 1
 fi
-reuse_userspace=false
 if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
     if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]] &&
-        grep -Fxq "rootfs_packages_sha256=$rootfs_packages_sha256" "$complete" &&
-        grep -Fxq "rootfs_defaults_sha256=$rootfs_defaults_sha256" "$complete"; then
-        if grep -Fxq "kernel_patches_sha256=$kernel_patches_sha256" "$complete" &&
-            grep -Fxq "kernel_config_sha256=$kernel_config_sha256" "$complete"; then
-            echo "Reusing completed root filesystem: $rootfs"
-            exit 0
-        fi
-        # A previous build has a compatible Debian userspace. Refresh its
-        # kernel in a separate staging directory before replacing the cache.
-        reuse_userspace=true
+        grep -Fxq "recipe_sha256=$recipe_sha256" "$complete"; then
+        echo "Reusing completed root filesystem: $rootfs"
+        exit 0
     fi
     echo "Refreshing the stale root filesystem: $rootfs"
 elif [[ -e "$rootfs" || -e "$complete" ]]; then
@@ -190,10 +175,6 @@ cleanup_rootfs() {
 trap cleanup_rootfs EXIT
 
 export DEBIAN_FRONTEND=noninteractive
-if [[ "$reuse_userspace" == true ]]; then
-    cp -a --reflink=auto "$rootfs/." "$staging/"
-    rm -rf -- "$staging/usr/lib/modules/$kernel_release"
-else
 debootstrap --arch=arm64 --variant=minbase --components=main,non-free-firmware \
     --include="$(IFS=,; echo "${packages[*]}")" trixie "$staging" \
     https://deb.debian.org/debian
@@ -213,7 +194,7 @@ cat > "$staging/etc/hosts" <<'HOSTS'
 ::1 localhost ip6-localhost ip6-loopback
 HOSTS
 
-chroot "$staging" useradd --create-home --shell /bin/bash --groups "$default_user_groups" anbernic
+chroot "$staging" useradd --create-home --shell /bin/bash --groups sudo,audio anbernic
 printf '%s\n' 'anbernic:anbernic' | chroot "$staging" chpasswd
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
@@ -242,7 +223,8 @@ KEYGEN_SERVICE
 chroot "$staging" systemctl --root=/ enable \
     NetworkManager.service bluetooth.service ssh.service sshd-keygen.service \
     systemd-timesyncd.service
-fi
+
+install -d -m 2755 "$staging/var/log/journal"
 
 mkdir -p "$staging/boot/dtbs/rockchip"
 install -m 0644 "$kernel_build/arch/arm64/boot/Image" "$staging/boot/Image"
@@ -258,16 +240,16 @@ printf '%s\n' 'COMPRESS=gzip' 'MODULES=most' > "$staging/etc/initramfs-tools/con
 mount --bind /dev "$staging/dev"
 mount --bind /proc "$staging/proc"
 mount --bind /sys "$staging/sys"
-if [[ "$reuse_userspace" == true ]]; then
-    chroot "$staging" update-initramfs -u -k "$kernel_release"
-else
-    chroot "$staging" update-initramfs -c -k "$kernel_release"
-fi
+chroot "$staging" update-initramfs -c -k "$kernel_release"
 cp "$staging/boot/initrd.img-$kernel_release" "$staging/boot/initrd.img"
 umount "$staging/sys" "$staging/proc" "$staging/dev"
 
 chroot "$staging" apt-get clean
+# D-Bus and systemd must use the machine ID generated on the installed system.
 truncate -s 0 "$staging/etc/machine-id"
+install -d "$staging/var/lib/dbus"
+rm -f -- "$staging/var/lib/dbus/machine-id"
+ln -s /etc/machine-id "$staging/var/lib/dbus/machine-id"
 # Let each installed system generate its own SSH identity.
 rm -f -- "$staging"/etc/ssh/ssh_host_*_key{,.pub}
 # Avoid baking the build container's resolver settings into the SD image.
@@ -282,9 +264,7 @@ test -s "$staging/lib/modules/$kernel_release/modules.dep"
 # Keep the previous cache until the new kernel, modules and initramfs have
 # all been built and installed. Publish the completion marker last.
 new_complete=$(mktemp "$build_dir/.rootfs-complete.XXXXXX")
-printf '%s\nkernel_patches_sha256=%s\nkernel_config_sha256=%s\nrootfs_packages_sha256=%s\nrootfs_defaults_sha256=%s\n' \
-    "$kernel_release" "$kernel_patches_sha256" "$kernel_config_sha256" \
-    "$rootfs_packages_sha256" "$rootfs_defaults_sha256" > "$new_complete"
+printf '%s\nrecipe_sha256=%s\n' "$kernel_release" "$recipe_sha256" > "$new_complete"
 previous_rootfs=''
 if [[ -d "$rootfs" ]]; then
     previous_rootfs=$(mktemp -d "$build_dir/.rootfs-previous.XXXXXX")

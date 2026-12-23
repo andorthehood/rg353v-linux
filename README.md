@@ -7,16 +7,17 @@ A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to
 The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
 - The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
-- Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
+- Boot logs confirm the framebuffer console and Panfrost GPU initialization. The RTL8821CS Bluetooth controller starts and discovers nearby devices.
 - The Wi-Fi adapter (`wlan0`) connects to a local network, and SSH login works from another computer.
 - Built-in speaker playback works through the RK817 codec.
-- Battery capacity, voltage, current and discharging state are readable through the RK817 power-supply driver. Charging, headphone and HDMI audio, V1 LCD, Bluetooth pairing and suspend support require further hardware testing.
+- Battery capacity, voltage, current and discharging state are readable through the RK817 power-supply driver.
+- Charging, headphone and HDMI audio, V1 LCD, Bluetooth keyboard pairing, touchscreen, gamepad and suspend support require further hardware testing.
 
 ## Set up a blank SD card
 
 This procedure assumes a completely empty microSD card of 16 GB or more and the original Android installation on the RG353V's internal eMMC. The image can be built on an ARM64 Mac with Docker Desktop or on ARM64 Linux with Docker. The flashing instructions below use macOS.
 
-The stock Android bootloader may be incompatible with a standalone mainline U-Boot SD image. We reuse the donor's compatible bootloader region and board backlight metadata with a fresh Debian SD image and mainline kernel. [ROCKNIX RG353V installation notes](https://rocknix.org/devices/anbernic/rg353pmvvs/#installation)
+The image uses the ArkOS donor's compatible bootloader region and board backlight metadata to boot a fresh Debian system and mainline kernel while retaining the internal Android installation. [ROCKNIX RG353V installation notes](https://rocknix.org/devices/anbernic/rg353pmvvs/#installation)
 
 ### Download the donor
 
@@ -65,7 +66,7 @@ diskutil info "$disk"
 sudo ./scripts/flash-image-macos.sh build/rg353v-linux.img "$disk"
 ```
 
-The flasher checks that the target is a writable, removable Secure Digital card, verifies the image checksum, replaces its partition layout, reads back the written bytes and ejects the card. It writes the partition table last so macOS cannot mount and modify the FAT boot volume before its data is verified. The image is compact, leaving remaining card capacity unallocated for expansion later.
+The flasher requires a card reader that reports the target as a writable, removable Secure Digital card. It verifies the image checksum, replaces its partition layout, reads back the written bytes and ejects the card. It writes the partition table last so macOS cannot mount and modify the FAT boot volume before its data is verified. The image is compact, leaving remaining card capacity unallocated for expansion later.
 
 ## Boot and test
 
@@ -195,17 +196,3 @@ Panel ID `38 21` identifies V2 (ST7703), and `30 52` identifies V1 (NV3051D). [U
 - Ao Zhong's ST7703 patch corrects the V2 panel's initialization sequence for Linux 6.12.123. [ROCKNIX patch](https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch)
 - The V2 profile uses the donor PWM brightness table and default brightness. The `systemd.restore_state=0` kernel argument prevents systemd from restoring a saved brightness value.
 - Chris Morgan's RGxx3 device-tree patch sets `system-power-controller` on the RK817 PMIC to enable hardware power-off in both display profiles. [Original patch](https://gist.github.com/macromorgan/32277185643ae90d892c73e26d473bd9#file-0010-arm64-dts-rockchip-set-rgxx3-pmic-as-system-power-co-patch)
-
-## Standalone mainline image (experimental)
-
-Running `build-image.sh` without a donor image builds standalone mainline U-Boot 2025.10, a FAT boot partition and the Debian ext4 root partition. Upstream U-Boot detects the RG353V display revision, and the Linux kernel build includes both panel drivers. [U-Boot RGxx3 documentation](https://docs.u-boot.org/en/latest/board/anbernic/rgxx3.html) · [Upstream Linux RG353V device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353v.dts)
-
-```sh
-./scripts/build-image.sh
-```
-
-To flash it on a Mac, use a spare card and identify its whole-disk device. For example, if it is `/dev/disk4`, run the following command. This replaces the entire card.
-
-```sh
-sudo ./scripts/flash-image-macos.sh build/rg353v-linux-standalone.img /dev/disk4
-```
