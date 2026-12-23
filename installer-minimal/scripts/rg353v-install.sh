@@ -61,6 +61,27 @@ target_sys=/sys/class/block/$target_name
 target_root=${target}p4
 [[ $target != "$source_disk" && -b $target ]] || fail 'The internal eMMC is not a separate block device.'
 
+check_power() {
+    local battery_file=/sys/class/power_supply/rk817-battery/capacity
+    local charger_file=/sys/class/power_supply/rk817-charger/online
+    local charger_online=0
+
+    [[ -r $battery_file ]] || fail 'Could not read the battery charge level.'
+    battery=$(< "$battery_file")
+    [[ $battery =~ ^[0-9]+$ ]] && (( battery <= 100 )) || fail 'Invalid battery charge reading.'
+
+    if [[ -r $charger_file ]]; then
+        charger_online=$(< "$charger_file")
+    fi
+    charger_connected=false
+    if [[ $charger_online =~ ^[0-9]+$ ]] && (( charger_online > 0 )); then
+        charger_connected=true
+    fi
+    if (( battery < 60 )) && [[ $charger_connected == false ]]; then
+        fail "Battery is $battery%. Connect the DC charger or charge to at least 60%."
+    fi
+}
+
 check_target() {
     [[ $(< "$target_sys/device/type") == MMC && $(< "$target_sys/removable") == 0 ]] ||
         fail 'The target is not internal eMMC.'
@@ -99,11 +120,7 @@ check_target() {
         fi
     done < /proc/swaps
 
-    battery_file=/sys/class/power_supply/rk817-battery/capacity
-    [[ -r $battery_file ]] || fail 'Could not read the battery charge level.'
-    battery=$(< "$battery_file")
-    [[ $battery =~ ^[0-9]+$ ]] && (( battery >= 60 && battery <= 100 )) ||
-        fail "Charge the RG353V to at least 60% before installing (currently $battery%)."
+    check_power
 }
 
 # Validate the exact payload files and manifest before touching the eMMC.
@@ -144,6 +161,11 @@ actual_body_sha=$(xz -dc body.img.xz | sha256sum)
 
 printf 'Device: %s\nInstaller SD: %s\nInternal eMMC: %s (%s bytes)\nBattery: %s%%\nImage: %s bytes\n' \
     "$model" "$source_disk" "$target" "$target_bytes" "$battery" "$image_bytes"
+if [[ $charger_connected == true ]]; then
+    echo 'External power detected.'
+else
+    echo 'Running on battery power.'
+fi
 if [[ $check_only == true ]]; then
     echo 'All preflight checks passed.'
     exit 0
@@ -153,6 +175,9 @@ fi
 if [[ $console_mode == true ]]; then
     printf '\033[2J\033[HRG353V Linux Installer\n\n'
     echo 'Installing will erase Android and all data on the internal storage.'
+    if [[ $charger_connected == true ]]; then
+        echo 'Keep the charger connected throughout installation.'
+    fi
     echo 'Press START to confirm installation.'
     /usr/local/libexec/rg353v-wait-for-start || fail 'Installation cancelled or START input unavailable.'
 else
@@ -194,6 +219,7 @@ trap release_power_guard EXIT
 if [[ -z $guard_output ]] || ! read -r -t 10 guard_ready <&"$guard_output" || [[ $guard_ready != ready ]]; then
     fail 'Could not inhibit shutdown. No installation writes have been made.'
 fi
+check_power
 
 # Remove both old GPT headers before copying the verified image body.
 # Its primary GPT and first-stage loader are published only after readback.

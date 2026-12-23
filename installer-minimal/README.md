@@ -31,7 +31,7 @@ Substitute the real SD device identifier for `/dev/disk4`. The flasher replaces 
 ## Install Debian to internal storage
 
 1. Insert the installer SD card in TF1.
-2. Make sure the handheld has at least 60% battery charge. Keep it powered throughout the installation.
+2. Connect the charger to the DC port or make sure the handheld has at least 60% battery charge. If using the charger, keep it connected throughout the installation.
 3. Power on the RG353V. The installer opens directly on the display and checks the eMMC, its boot configuration and the installation payload. Payload verification can take several minutes.
 4. When the confirmation screen appears, press the handheld's **START** button to erase Android and install Debian. Installation starts only after this confirmation. Wait until installation and verification finish.
 5. Briefly press the power button, wait for the power LED to turn off, remove the installer SD card, and power on again.

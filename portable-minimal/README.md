@@ -174,7 +174,9 @@ cat /sys/class/power_supply/rk817-battery/status
 cat /sys/class/power_supply/rk817-charger/online
 ```
 
-Capacity is reported as a percentage. The charger reports `1` when connected and `0` when disconnected. Battery voltage and current are available as `voltage_avg` in microvolts and `current_avg` in microamps. Negative current indicates discharge. [Linux power-supply documentation](https://docs.kernel.org/power/power_supply_class.html)
+Capacity is reported as a percentage. The charger reports a nonzero `online` value when external power is detected and `0` when disconnected. Battery voltage and current are available as `voltage_avg` in microvolts and `current_avg` in microamps. Negative current indicates discharge. [Linux power-supply documentation](https://docs.kernel.org/power/power_supply_class.html)
+
+The battery percentage has differed from Android's reading on the tested RG353V. Battery gauge accuracy and charging behavior require further validation.
 
 ## Switch display profiles
 
