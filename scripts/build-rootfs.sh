@@ -22,8 +22,62 @@ packages=(
     iproute2 iputils-ping ca-certificates less usbutils evtest
     firmware-realtek firmware-brcm80211 wireless-regdb
     network-manager wpasupplicant iw rfkill bluez openssh-server
+    alsa-utils alsa-ucm-conf systemd-timesyncd
 )
 rootfs_packages_sha256=$(printf '%s\n' "${packages[@]}" | sha256sum | cut -d ' ' -f1)
+default_user_groups='sudo,audio'
+rootfs_defaults_sha256=$( {
+    printf '%s\n' "$default_user_groups"
+    cat "$script_dir/alsa-rg353v.conf" "$script_dir/asound-rg353v.conf"
+} | sha256sum | cut -d ' ' -f1)
+
+built_in=(
+    ARCH_ROCKCHIP
+    BLK_DEV_INITRD RD_GZIP PARTITION_ADVANCED EFI_PARTITION MSDOS_PARTITION
+    DEVTMPFS DEVTMPFS_MOUNT TMPFS TMPFS_POSIX_ACL EXT4_FS
+    FHANDLE AUTOFS_FS CGROUPS CGROUP_BPF SECCOMP
+    VT VT_CONSOLE FW_LOADER INPUT INPUT_EVDEV INPUT_KEYBOARD KEYBOARD_GPIO
+    INPUT_MISC INPUT_RK805_PWRKEY INPUT_JOYSTICK INPUT_TOUCHSCREEN
+    PINCTRL_ROCKCHIP GPIO_ROCKCHIP GPIOLIB
+    I2C I2C_RK3X MFD_RK8XX_I2C REGULATOR REGULATOR_RK808 REGULATOR_FIXED_VOLTAGE
+    PWM PWM_ROCKCHIP BACKLIGHT_CLASS_DEVICE BACKLIGHT_PWM COMMON_CLK_RK808
+    IOMMU_SUPPORT ROCKCHIP_IOMMU ROCKCHIP_PM_DOMAINS CMA DMA_CMA PM_DEVFREQ
+    DRM DRM_ROCKCHIP ROCKCHIP_VOP2 ROCKCHIP_DW_MIPI_DSI ROCKCHIP_DW_HDMI
+    DRM_PANEL_NEWVISION_NV3051D DRM_PANEL_SITRONIX_ST7703
+    PHY_ROCKCHIP_INNO_DSIDPHY DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE
+    FRAMEBUFFER_CONSOLE_DETECT_PRIMARY FRAMEBUFFER_CONSOLE_ROTATION
+    MMC MMC_BLOCK MMC_DW MMC_DW_ROCKCHIP MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_OF_DWCMSHC
+    PWRSEQ_SIMPLE
+    EXTCON USB_SUPPORT USB USB_XHCI_HCD USB_XHCI_PLATFORM
+    USB_EHCI_HCD USB_EHCI_HCD_PLATFORM USB_OHCI_HCD USB_OHCI_HCD_PLATFORM
+    USB_DWC3 USB_DWC3_DUAL_ROLE USB_DWC3_OF_SIMPLE USB_ROLE_SWITCH
+    PHY_ROCKCHIP_INNO_USB2 PHY_ROCKCHIP_NANENG_COMBO_PHY
+    HID HID_GENERIC USB_HID
+    NET PACKET UNIX INET IPV6 WLAN WLAN_VENDOR_REALTEK WLAN_VENDOR_BROADCOM
+    RFKILL SERIAL_8250 SERIAL_8250_DW SERIAL_DEV_BUS SERIAL_DEV_CTRL_TTYPORT
+    BT_HCIUART_SERDEV BT_HCIUART_3WIRE BT_HCIUART_RTL BT_HCIUART_BCM BT_LE BT_BREDR
+    MODULES MODULE_UNLOAD
+)
+modules=(
+    DRM_PANFROST CFG80211 MAC80211 RTW88 RTW88_8821CS BRCMFMAC
+    BT BT_HCIUART BT_HIDP BT_HCIBTUSB HID_MULTITOUCH UHID INPUT_UINPUT
+    SND SND_SOC SND_SOC_ROCKCHIP SND_SOC_ROCKCHIP_I2S_TDM SND_SOC_RK817 SND_SOC_ROCKCHIP_SPDIF
+    SND_SIMPLE_CARD DRM_DW_HDMI_I2S_AUDIO
+    JOYSTICK_ADC KEYBOARD_ADC INPUT_PWM_VIBRA INPUT_JOYDEV
+    TOUCHSCREEN_HYNITRON_CSTXXX IIO IIO_BUFFER_CB IIO_MUX ROCKCHIP_SARADC
+    BATTERY_RK817 ROCKCHIP_THERMAL
+    USB_STORAGE SCSI BLK_DEV_SD
+)
+config_args=()
+for symbol in "${built_in[@]}"; do
+    config_args+=(--enable "$symbol")
+done
+for symbol in "${modules[@]}"; do
+    config_args+=(--module "$symbol")
+done
+config_args+=(--set-str LOCALVERSION '-rg353v' \
+    --disable LOCALVERSION_AUTO --enable DEBUG_INFO_NONE --disable DEBUG_INFO_BTF)
+kernel_config_sha256=$(printf '%s\n' "${config_args[@]}" | sha256sum | cut -d ' ' -f1)
 
 if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
     echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
@@ -32,8 +86,10 @@ fi
 reuse_userspace=false
 if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
     if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]] &&
-        grep -Fxq "rootfs_packages_sha256=$rootfs_packages_sha256" "$complete"; then
-        if grep -Fxq "kernel_patches_sha256=$kernel_patches_sha256" "$complete"; then
+        grep -Fxq "rootfs_packages_sha256=$rootfs_packages_sha256" "$complete" &&
+        grep -Fxq "rootfs_defaults_sha256=$rootfs_defaults_sha256" "$complete"; then
+        if grep -Fxq "kernel_patches_sha256=$kernel_patches_sha256" "$complete" &&
+            grep -Fxq "kernel_config_sha256=$kernel_config_sha256" "$complete"; then
             echo "Reusing completed root filesystem: $rootfs"
             exit 0
         fi
@@ -87,52 +143,8 @@ mkdir -p "$kernel_build"
 sed -E '/^CONFIG_ARCH_ROCKCHIP=y$/b; s/^(CONFIG_ARCH_[A-Z0-9_]+)=y$/# \1 is not set/; s/^(CONFIG_[A-Z0-9_]+)=m$/# \1 is not set/' \
     "$kernel_source/arch/arm64/configs/defconfig" > "$kernel_build/.config"
 
-built_in=(
-    ARCH_ROCKCHIP
-    BLK_DEV_INITRD RD_GZIP PARTITION_ADVANCED EFI_PARTITION MSDOS_PARTITION
-    DEVTMPFS DEVTMPFS_MOUNT TMPFS TMPFS_POSIX_ACL EXT4_FS
-    FHANDLE AUTOFS_FS CGROUPS CGROUP_BPF SECCOMP
-    VT VT_CONSOLE FW_LOADER INPUT INPUT_EVDEV INPUT_KEYBOARD KEYBOARD_GPIO
-    INPUT_MISC INPUT_RK805_PWRKEY INPUT_JOYSTICK INPUT_TOUCHSCREEN
-    PINCTRL_ROCKCHIP GPIO_ROCKCHIP GPIOLIB
-    I2C I2C_RK3X MFD_RK8XX_I2C REGULATOR REGULATOR_RK808 REGULATOR_FIXED_VOLTAGE
-    PWM PWM_ROCKCHIP BACKLIGHT_CLASS_DEVICE BACKLIGHT_PWM COMMON_CLK_RK808
-    IOMMU_SUPPORT ROCKCHIP_IOMMU ROCKCHIP_PM_DOMAINS CMA DMA_CMA PM_DEVFREQ
-    DRM DRM_ROCKCHIP ROCKCHIP_VOP2 ROCKCHIP_DW_MIPI_DSI ROCKCHIP_DW_HDMI
-    DRM_PANEL_NEWVISION_NV3051D DRM_PANEL_SITRONIX_ST7703
-    PHY_ROCKCHIP_INNO_DSIDPHY DRM_FBDEV_EMULATION FRAMEBUFFER_CONSOLE
-    FRAMEBUFFER_CONSOLE_DETECT_PRIMARY FRAMEBUFFER_CONSOLE_ROTATION
-    MMC MMC_BLOCK MMC_DW MMC_DW_ROCKCHIP MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_OF_DWCMSHC
-    PWRSEQ_SIMPLE
-    EXTCON USB_SUPPORT USB USB_XHCI_HCD USB_XHCI_PLATFORM
-    USB_EHCI_HCD USB_EHCI_HCD_PLATFORM USB_OHCI_HCD USB_OHCI_HCD_PLATFORM
-    USB_DWC3 USB_DWC3_DUAL_ROLE USB_DWC3_OF_SIMPLE USB_ROLE_SWITCH
-    PHY_ROCKCHIP_INNO_USB2 PHY_ROCKCHIP_NANENG_COMBO_PHY
-    HID HID_GENERIC USB_HID
-    NET PACKET UNIX INET IPV6 WLAN WLAN_VENDOR_REALTEK WLAN_VENDOR_BROADCOM
-    RFKILL SERIAL_8250 SERIAL_8250_DW SERIAL_DEV_BUS SERIAL_DEV_CTRL_TTYPORT
-    BT_HCIUART_SERDEV BT_HCIUART_3WIRE BT_HCIUART_RTL BT_HCIUART_BCM BT_LE BT_BREDR
-    MODULES MODULE_UNLOAD
-)
-modules=(
-    DRM_PANFROST CFG80211 MAC80211 RTW88 RTW88_8821CS BRCMFMAC
-    BT BT_HCIUART BT_HIDP BT_HCIBTUSB HID_MULTITOUCH UHID INPUT_UINPUT
-    SND SND_SOC SND_SOC_ROCKCHIP SND_SOC_ROCKCHIP_I2S_TDM SND_SOC_RK817 SND_SOC_ROCKCHIP_SPDIF
-    JOYSTICK_ADC KEYBOARD_ADC INPUT_PWM_VIBRA INPUT_JOYDEV
-    TOUCHSCREEN_HYNITRON_CSTXXX IIO IIO_BUFFER_CB IIO_MUX ROCKCHIP_SARADC
-    BATTERY_RK817 ROCKCHIP_THERMAL
-    USB_STORAGE SCSI BLK_DEV_SD
-)
-config_args=()
-for symbol in "${built_in[@]}"; do
-    config_args+=(--enable "$symbol")
-done
-for symbol in "${modules[@]}"; do
-    config_args+=(--module "$symbol")
-done
 "$kernel_source/scripts/config" --file "$kernel_build/.config" \
-    "${config_args[@]}" --set-str LOCALVERSION '-rg353v' \
-    --disable LOCALVERSION_AUTO --enable DEBUG_INFO_NONE --disable DEBUG_INFO_BTF
+    "${config_args[@]}"
 
 make_kernel=(make -C "$kernel_source" O="$kernel_build" ARCH=arm64)
 "${make_kernel[@]}" olddefconfig
@@ -201,11 +213,15 @@ cat > "$staging/etc/hosts" <<'HOSTS'
 ::1 localhost ip6-localhost ip6-loopback
 HOSTS
 
-chroot "$staging" useradd --create-home --shell /bin/bash --groups sudo anbernic
+chroot "$staging" useradd --create-home --shell /bin/bash --groups "$default_user_groups" anbernic
 printf '%s\n' 'anbernic:anbernic' | chroot "$staging" chpasswd
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
 chroot "$staging" systemctl --root=/ enable getty@tty1.service
+
+install -D -m 0644 "$script_dir/alsa-rg353v.conf" \
+    "$staging/usr/share/alsa/init/postinit/10-rg353v.conf"
+install -m 0644 "$script_dir/asound-rg353v.conf" "$staging/etc/asound.conf"
 
 install -d "$staging/etc/ssh/sshd_config.d"
 cat > "$staging/etc/ssh/sshd_config.d/00-rg353v.conf" <<'SSH_CONFIG'
@@ -224,7 +240,8 @@ ConditionPathIsReadWrite=/etc/ssh
 ConditionPathIsSymbolicLink=!/etc/ssh
 KEYGEN_SERVICE
 chroot "$staging" systemctl --root=/ enable \
-    NetworkManager.service bluetooth.service ssh.service sshd-keygen.service
+    NetworkManager.service bluetooth.service ssh.service sshd-keygen.service \
+    systemd-timesyncd.service
 fi
 
 mkdir -p "$staging/boot/dtbs/rockchip"
@@ -265,8 +282,9 @@ test -s "$staging/lib/modules/$kernel_release/modules.dep"
 # Keep the previous cache until the new kernel, modules and initramfs have
 # all been built and installed. Publish the completion marker last.
 new_complete=$(mktemp "$build_dir/.rootfs-complete.XXXXXX")
-printf '%s\nkernel_patches_sha256=%s\nrootfs_packages_sha256=%s\n' \
-    "$kernel_release" "$kernel_patches_sha256" "$rootfs_packages_sha256" > "$new_complete"
+printf '%s\nkernel_patches_sha256=%s\nkernel_config_sha256=%s\nrootfs_packages_sha256=%s\nrootfs_defaults_sha256=%s\n' \
+    "$kernel_release" "$kernel_patches_sha256" "$kernel_config_sha256" \
+    "$rootfs_packages_sha256" "$rootfs_defaults_sha256" > "$new_complete"
 previous_rootfs=''
 if [[ -d "$rootfs" ]]; then
     previous_rootfs=$(mktemp -d "$build_dir/.rootfs-previous.XXXXXX")

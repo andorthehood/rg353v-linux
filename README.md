@@ -8,7 +8,8 @@ The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`
 
 - The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
-- The Wi-Fi adapter (`wlan0`) connects to a local network and responds to pings from another device. V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
+- The Wi-Fi adapter (`wlan0`) connects to a local network, and SSH login works from another computer.
+- Built-in speaker playback works through the RK817 codec. Headphone and HDMI audio, V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
 
 ## Set up a blank SD card
 
@@ -92,6 +93,8 @@ ip -br addr show wlan0
 
 Replace `YOUR_SSID` with your network name. NetworkManager saves the connection so the handheld can reconnect automatically. [NetworkManager command examples](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html)
 
+The system clock synchronizes automatically once networking is available. Run `timedatectl status` to check synchronization before installing packages.
+
 ## Connect over SSH
 
 OpenSSH Server is installed and starts automatically. Host keys are generated separately on each installed system.
@@ -139,6 +142,24 @@ quit
 ```
 
 If the pairing prompt displays a passkey, type it on the Bluetooth keyboard and press Enter. Verify that you can type on the Bluetooth keyboard before unplugging the USB keyboard. [Bluetoothctl manual](https://manpages.debian.org/trixie/bluez/bluetoothctl.1.en.html)
+
+## Audio
+
+The image includes ALSA utilities and the RK817 sound-card drivers. The onboard codec is the default audio device, with the speaker selected and playback volume initialized to 75%.
+
+```sh
+aplay -l
+speaker-test -c 2 -t sine -l 1
+```
+
+Use the mixer to adjust playback volume or select the headphone output.
+
+```sh
+amixer -c rk817int sset Master playback 75%
+amixer -c rk817int sset "Playback Mux" HP
+```
+
+Select `SPK` in `Playback Mux` to return to the speaker. Run `sudo alsactl store rk817int` to save the mixer settings.
 
 ## Switch display profiles
 
