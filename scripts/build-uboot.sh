@@ -63,7 +63,7 @@ export ROCKCHIP_TPL="$cache_dir/$ddr_name"
 make -C "$work_dir/u-boot" "$uboot_config"
 make -C "$work_dir/u-boot" -j"$jobs"
 
-# Combined BootROM/TPL/SPL + U-Boot FIT image, intended for SD offset 32 KiB.
+# Combined Rockchip TPL/SPL and U-Boot FIT image for SD offset 32 KiB.
 test -s "$work_dir/u-boot/u-boot-rockchip.bin"
 install -m 0644 "$work_dir/u-boot/u-boot-rockchip.bin" "$output_temp"
 mv -f "$output_temp" "$build_dir/u-boot-rockchip.bin"

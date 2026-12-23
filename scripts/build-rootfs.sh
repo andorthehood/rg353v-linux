@@ -214,9 +214,8 @@ install -m 0644 "$kernel_build/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg35
 "${make_kernel[@]}" INSTALL_MOD_PATH="$staging" INSTALL_MOD_STRIP=1 modules_install
 rm -f -- "$staging/lib/modules/$kernel_release/build" "$staging/lib/modules/$kernel_release/source"
 
-# initramfs-tools resolves root=LABEL=rootfs before mounting the SD root.
-# Generate the gzip initramfs with all available storage drivers, since this
-# build container has different hardware from the target.
+# Include the storage drivers needed to resolve the SD root device on the
+# target hardware, using the configured partition UUID or filesystem label.
 printf '%s\n' 'COMPRESS=gzip' 'MODULES=most' > "$staging/etc/initramfs-tools/conf.d/rg353v"
 mount --bind /dev "$staging/dev"
 mount --bind /proc "$staging/proc"
@@ -235,7 +234,6 @@ truncate -s 0 "$staging/etc/machine-id"
 rm -f "$staging/etc/resolv.conf"
 touch "$staging/etc/resolv.conf"
 
-# These artifacts must exist and be nonempty before marking the build done.
 test -s "$staging/boot/Image"
 test -s "$staging/boot/initrd.img"
 test -s "$staging/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"

@@ -47,9 +47,9 @@ donor_table="$tmp_dir/donor-gpt.json"
 new_table="$tmp_dir/new-gpt.txt"
 sfdisk --json "$donor" > "$donor_table"
 
-# Keep the original loader partition descriptors and boot partition geometry.
-# P4 keeps its starting sector and type/name, but receives a new filesystem
-# and partition UUID. The donor's old root and games are never copied.
+# Preserve the loader partition descriptors and boot partition geometry.
+# P4 keeps its starting sector and type/name and receives a new Debian
+# filesystem and partition UUID.
 root_partuuid=$(uuidgen | tr '[:upper:]' '[:lower:]')
 geometry=$(python3 - "$donor_table" "$new_table" "$root_partuuid" <<'PY'
 import json
@@ -111,8 +111,7 @@ if [[ "$model" != *RG353V* ]]; then
     exit 1
 fi
 
-# Create a fresh Linux root filesystem. Keep persistent boot journals for
-# diagnostics and use modern ext4 features supported by the mainline kernel.
+# Persist the system journal across boots.
 install -d -m 2755 "$rootfs/var/log/journal"
 root_img="$tmp_dir/root.ext4"
 root_uuid=$(uuidgen)
@@ -182,8 +181,7 @@ image_bytes=$((((root_end_bytes + mib - 1) / mib + 16) * mib))
 truncate -s "$image_bytes" "$disk_img"
 sfdisk "$disk_img" < "$new_table"
 
-# Preserve the donor TPL/SPL, trust/U-Boot and optional resources, but never
-# copy the donor's primary or backup GPT metadata into the new GPT.
+# Preserve the donor bootloader and resource region without overwriting GPT metadata.
 loader_sectors=$((boot_start - loader_start))
 loader_bytes="$tmp_dir/loader-region.bin"
 dd if="$donor" of="$loader_bytes" bs=512 skip="$loader_start" count="$loader_sectors" status=none

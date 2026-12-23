@@ -1,12 +1,12 @@
 # RG353V Linux
 
-A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to a Linux login prompt from a microSD card using a patched mainline Linux 6.12 LTS kernel. This is a complete, console-oriented base system with Debian's standard package management and a reproducible image builder.
+A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to a Linux login prompt from a microSD card using a patched mainline Linux 6.12 LTS kernel and includes Debian's standard package management.
 
 ## Hardware support
 
 The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
-- The Debian login prompt, V2 LCD, short-press shutdown and subsequent power-on work on the tested device.
+- The Debian login prompt and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
 - Wi-Fi reports SDIO timeout errors. Interactive keyboard login, V1 LCD, network access, Bluetooth pairing, battery and suspend support require hardware testing.
 
@@ -18,7 +18,7 @@ The stock Android bootloader may be incompatible with a standalone mainline U-Bo
 
 ### Download the donor
 
-Download `ArkOS_RG353V_v2.0_02092025.img.xz` for the **RG353V/RG353VS** from the [official ArkOS download page](https://github.com/christianhaitian/arkos/wiki#download-links). Verify the maintainer's published MD5 (`f8edec54d7e24cbd15878156d8a82bd0`). The SHA-256 below was calculated when preparing this project.
+Download `ArkOS_RG353V_v2.0_02092025.img.xz` for the **RG353V/RG353VS** from the [official ArkOS download page](https://github.com/christianhaitian/arkos/wiki#download-links). The maintainer publishes MD5 `f8edec54d7e24cbd15878156d8a82bd0`. Verify the expected SHA-256 below.
 
 ```sh
 donor="$HOME/Downloads/ArkOS_RG353V_v2.0_02092025.img.xz"
@@ -87,24 +87,14 @@ Use the actual SD device identifier for ejection. The same procedure with `extli
 
 Panel ID `38 21` identifies V2 (ST7703), and `30 52` identifies V1 (NV3051D). [Upstream U-Boot panel identification](https://lists.u-boot-project.org/pipermail/u-boot/2024-January/543740.html)
 
-## Boot compatibility findings
+## Implementation notes
 
 - The RK3566 BootROM checks eMMC before SD. The donor bootloader region and GPT loader partitions let the internal vendor bootloader load Linux from the SD card. [RK3566 boot order](https://pine64.org/documentation/Quartz64/Development/#boot-order)
-- The SD root partition's GPT `PARTUUID` identifies the Debian root filesystem independently of MMC device numbering. The vendor U-Boot merges a DTB's `/chosen/bootargs` into the extlinux command line, so a stale root argument there can override the correct partition. The generated mainline device trees avoid that stale property. [Vendor U-Boot's `fdt_chosen()` implementation](https://github.com/christianhaitian/rk356x-uboot/blob/main/common/fdt_support.c#L306-L369)
-- macOS automatically mounted the new FAT boot volume and added filesystem metadata during the first full-image verification. The loader region, Debian filesystem and individual boot files were subsequently verified independently before the successful hardware boot. The flasher now verifies the image body before publishing the partition table, keeping the FAT filesystem unmounted during that check.
-
-## Mainline V2 display findings
-
-- The mainline kernel booted to `multi-user.target` even when its LCD was distorted or black. Persistent systemd journals confirmed the kernel, framebuffer and `getty@tty1.service` were running.
-- The upstream RG353V device tree defaults to the V1 LCD. The V2 variant selects `anbernic,rg353v-panel-v2`, replaces `vdd-supply` with `vcc-supply` and `iovcc-supply`, and keeps both supplied by the existing LCD regulator, following the [upstream RG353PS device tree](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353ps.dts).
-- The ST7703 driver's V2 initialization sequence still uses two incorrect vendor register values in Linux 6.12.123. Ao Zhong's two-line fix changes `SETVCOM` to `7f 7f` and `SETPOWER_EXT` to `26 62`. Including this patch restored the V2 console on our hardware. [ROCKNIX patch](https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch)
-- The mainline PWM backlight driver synthesizes a brightness table when the device tree omits it. Copying the original vendor table and default level into the V2 DTB improved the screen brightness. The quiet profile prevents the old saved brightness value from being restored and suppresses kernel and systemd boot messages on the console.
-
-## Power-off findings
-
-- The power button triggered systemd's normal shutdown, but the green power LED stayed on until a long press. The RK817 PMIC driver was present in the kernel, while the device tree omitted the property that enables its power-off handler.
-- Chris Morgan's RGxx3 device-tree patch replaces the PMIC's `wakeup-source` property with `system-power-controller`. This gives the Linux RK817 driver control of the final power-off operation. The builder applies the patch to both display profiles. [Original patch](https://gist.github.com/macromorgan/32277185643ae90d892c73e26d473bd9#file-0010-arm64-dts-rockchip-set-rgxx3-pmic-as-system-power-co-patch)
-- Tested on the RG353V with the V2 LCD and USB power disconnected. A short power-button press from the Debian login prompt turned off both the screen and the green LED. The handheld powered on normally and shut down successfully a second time.
+- The stock-compatible image identifies its root partition by GPT `PARTUUID`, independently of MMC device numbering. Device-tree `/chosen/bootargs` should remain free of conflicting root arguments because vendor U-Boot merges them into the extlinux command line. [Vendor U-Boot implementation](https://github.com/christianhaitian/rk356x-uboot/blob/main/common/fdt_support.c#L306-L369)
+- The V2 profile uses the `anbernic,rg353v-panel-v2` panel and configures its `vcc-supply` and `iovcc-supply` from the LCD regulator. [Upstream RG353PS device tree](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353ps.dts)
+- Ao Zhong's ST7703 patch corrects the V2 panel's initialization sequence for Linux 6.12.123. [ROCKNIX patch](https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch)
+- The V2 profile uses the donor PWM brightness table and default brightness. The `systemd.restore_state=0` kernel argument prevents systemd from restoring a saved brightness value.
+- Chris Morgan's RGxx3 device-tree patch sets `system-power-controller` on the RK817 PMIC to enable hardware power-off in both display profiles. [Original patch](https://gist.github.com/macromorgan/32277185643ae90d892c73e26d473bd9#file-0010-arm64-dts-rockchip-set-rgxx3-pmic-as-system-power-co-patch)
 
 ## Standalone mainline image (experimental)
 
@@ -119,5 +109,3 @@ To flash it on a Mac, use a spare card and identify its whole-disk device. For e
 ```sh
 sudo ./scripts/flash-image-macos.sh build/rg353v-linux-standalone.img /dev/disk4
 ```
-
-The standalone image is an experimental alternative to the verified stock-compatible boot.
