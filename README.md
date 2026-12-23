@@ -92,6 +92,36 @@ ip -br addr show wlan0
 
 Replace `YOUR_SSID` with your network name. NetworkManager saves the connection so the handheld can reconnect automatically. [NetworkManager command examples](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html)
 
+## Pair a Bluetooth keyboard
+
+BlueZ is installed and the Bluetooth service starts automatically. Connect a USB keyboard for the initial pairing, put the Bluetooth keyboard into pairing mode and open the Bluetooth console.
+
+```sh
+sudo rfkill unblock bluetooth
+sudo bluetoothctl
+```
+
+Enter the following commands at the Bluetooth console.
+
+```text
+power on
+agent KeyboardDisplay
+default-agent
+scan on
+```
+
+When your keyboard appears, replace `XX:XX:XX:XX:XX:XX` with its Bluetooth address.
+
+```text
+pair XX:XX:XX:XX:XX:XX
+trust XX:XX:XX:XX:XX:XX
+connect XX:XX:XX:XX:XX:XX
+scan off
+quit
+```
+
+If the pairing prompt displays a passkey, type it on the Bluetooth keyboard and press Enter. Verify that you can type on the Bluetooth keyboard before unplugging the USB keyboard. [Bluetoothctl manual](https://manpages.debian.org/trixie/bluez/bluetoothctl.1.en.html)
+
 ## Switch display profiles
 
 Both profiles use the same mainline kernel, initramfs and Debian root partition. The FAT `BOOT` partition contains `extlinux/extlinux-mainline-v1.conf` and `extlinux/extlinux-mainline-v2.conf`. To select the validated V2 profile on macOS, copy its configuration over the active one.

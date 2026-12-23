@@ -21,7 +21,7 @@ packages=(
     systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
     iproute2 iputils-ping ca-certificates less usbutils evtest
     firmware-realtek firmware-brcm80211 wireless-regdb
-    network-manager wpasupplicant iw rfkill
+    network-manager wpasupplicant iw rfkill bluez
 )
 rootfs_packages_sha256=$(printf '%s\n' "${packages[@]}" | sha256sum | cut -d ' ' -f1)
 
@@ -207,7 +207,7 @@ chroot "$staging" chage -d 0 anbernic
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
 chroot "$staging" systemctl --root=/ enable getty@tty1.service
-chroot "$staging" systemctl --root=/ enable NetworkManager.service
+chroot "$staging" systemctl --root=/ enable NetworkManager.service bluetooth.service
 fi
 
 mkdir -p "$staging/boot/dtbs/rockchip"
