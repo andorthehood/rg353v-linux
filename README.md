@@ -4,11 +4,11 @@ A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to
 
 ## Hardware support
 
-The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
+The image has been verified from a clean SD-card installation on an RG353V with the V2 LCD (`38 21`), using Linux 6.12.123. Its boot chain comes from the publicly available February 2025 ArkOS donor, preserving the original Android installation on the internal eMMC.
 
 - The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console and Panfrost GPU initialization. The RTL8821CS Bluetooth controller starts and discovers nearby devices.
-- The Wi-Fi adapter (`wlan0`) connects to a local network, and SSH login works from another computer.
+- The Wi-Fi adapter (`wlan0`) connects to a local network and reconnects automatically after a full power cycle. SSH login works from another computer.
 - Built-in speaker playback works through the RK817 codec.
 - Battery capacity, voltage, current and discharging state are readable through the RK817 power-supply driver.
 - Charging, headphone and HDMI audio, V1 LCD, Bluetooth keyboard pairing, touchscreen, gamepad and suspend support require further hardware testing.
