@@ -7,7 +7,11 @@ set -euo pipefail
 donor=${ARKOS_IMAGE:?Set ARKOS_IMAGE to an extracted RG353V ArkOS .img file}
 build_dir=${BUILD_DIR:-/work/build}
 output_dir=${OUTPUT_DIR:-/output}
-image_name=rg353v-linux.img
+image_name=${IMAGE_NAME:-rg353v-linux.img}
+if [[ ! "$image_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.img$ ]]; then
+    echo "Invalid image filename: $image_name" >&2
+    exit 1
+fi
 boot_profile=${BOOT_PROFILE:-mainline-v2}
 case "$boot_profile" in
     mainline-v1|mainline-v2) default_config=extlinux-$boot_profile.conf ;;
@@ -26,7 +30,12 @@ mkdir -p "$build_dir" "$output_dir"
 donor=$(realpath "$donor")
 build_dir=$(realpath "$build_dir")
 output_dir=$(realpath "$output_dir")
-rootfs="$build_dir/rootfs"
+rootfs=${ROOTFS_DIR:-$build_dir/rootfs}
+if [[ ! -d "$rootfs" ]]; then
+    echo "Missing root filesystem directory: $rootfs" >&2
+    exit 1
+fi
+rootfs=$(realpath "$rootfs")
 kernel_dtb="$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"
 if [[ "$donor" == "$output_dir/$image_name" ]]; then
     echo 'The donor must be different from the output image.' >&2
@@ -115,6 +124,19 @@ root_img="$tmp_dir/root.ext4"
 root_uuid=$(uuidgen)
 truncate -s 2784M "$root_img"
 mkfs.ext4 -F -L rootfs -U "$root_uuid" -m 0 -d "$rootfs" "$root_img"
+
+# Keep the generic rootfs unchanged while giving each assembled filesystem
+# its own unambiguous root identity, even with both SD and eMMC present.
+fstab="$tmp_dir/fstab"
+awk -v source="UUID=$root_uuid" '
+    $1 !~ /^#/ && $2 == "/" { $1 = source; roots++ }
+    { print }
+    END { if (roots != 1) exit 1 }
+' "$rootfs/etc/fstab" > "$fstab"
+debugfs -w -R 'rm /etc/fstab' "$root_img"
+debugfs -w -R "write \"$fstab\" /etc/fstab" "$root_img"
+debugfs -R 'cat /etc/fstab' "$root_img" > "$tmp_dir/fstab-readback"
+cmp "$fstab" "$tmp_dir/fstab-readback"
 e2fsck -fn "$root_img"
 root_bytes=$(stat -c %s "$root_img")
 if (( root_bytes == 0 || root_bytes % sector_size != 0 )); then

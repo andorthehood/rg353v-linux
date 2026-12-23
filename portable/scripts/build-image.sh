@@ -44,6 +44,8 @@ docker run "${docker_arguments[@]}" \
     -e "BOOT_PROFILE=$boot_profile" \
     -e "JOBS=${JOBS:-6}" \
     "$builder_image" bash -ec '
+        exec 9>/work/build/.build.lock
+        flock -x 9
         /work/scripts/build-rootfs.sh
         export ARKOS_IMAGE=/input/arkos-donor
         if [[ "$DONOR_FORMAT" == xz ]]; then
