@@ -7,7 +7,7 @@ set -euo pipefail
 donor=${ARKOS_IMAGE:?Set ARKOS_IMAGE to an extracted RG353V ArkOS .img file}
 build_dir=${BUILD_DIR:-/work/build}
 output_dir=${OUTPUT_DIR:-/output}
-image_name=${IMAGE_NAME:-rg353v-linux.img}
+image_name=${IMAGE_NAME:-rg353v-portable-minimal.img}
 if [[ ! "$image_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.img$ ]]; then
     echo "Invalid image filename: $image_name" >&2
     exit 1

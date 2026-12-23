@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-portable_dir=$(cd -- "$project_dir/../portable" && pwd)
+portable_dir=$(cd -- "$project_dir/../portable-minimal" && pwd)
 output_dir="$project_dir/build"
 builder_image=anbernic-rg353v-builder:latest
 build_volume=anbernic-rg353v-linux-build

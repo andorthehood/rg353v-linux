@@ -13,10 +13,16 @@ fail() {
 }
 
 check_only=false
+console_mode=false
 case $# in
     0) ;;
-    1) [[ $1 == --check ]] || fail "Usage: sudo rg353v-install [--check]"; check_only=true ;;
-    *) fail "Usage: sudo rg353v-install [--check]" ;;
+    1)
+        case $1 in
+            --check) check_only=true ;;
+            --console) console_mode=true ;;
+            *) fail 'Usage: sudo rg353v-install [--check|--console]' ;;
+        esac ;;
+    *) fail 'Usage: sudo rg353v-install [--check|--console]' ;;
 esac
 [[ $EUID == 0 ]] || fail 'Run this installer with sudo.'
 
@@ -144,15 +150,54 @@ if [[ $check_only == true ]]; then
 fi
 
 [[ -t 0 && -t 1 ]] || fail 'Installation requires an interactive terminal.'
-echo "This will erase the Android installation and all data on $target."
-read -r -p 'Type ERASE ANDROID to proceed: ' confirmation
-[[ $confirmation == 'ERASE ANDROID' ]] || fail 'Installation cancelled.'
+if [[ $console_mode == true ]]; then
+    printf '\033[2J\033[HRG353V Linux Installer\n\n'
+    echo 'Installing will erase Android and all data on the internal storage.'
+    echo 'Press START to confirm installation.'
+    /usr/local/libexec/rg353v-wait-for-start || fail 'Installation cancelled or START input unavailable.'
+else
+    echo "This will erase the Android installation and all data on $target."
+    read -r -p 'Type ERASE ANDROID to proceed: ' confirmation
+    [[ $confirmation == 'ERASE ANDROID' ]] || fail 'Installation cancelled.'
+fi
 check_target
 sha256sum --strict -c SHA256SUMS
 
+# During the write, prevent an ordinary power-button shutdown and ignore
+# terminal interrupt signals. The inhibitor reports readiness only after
+# logind has granted the lock, and exits when our pipe closes.
+trap '' INT QUIT
+coproc POWER_GUARD {
+    exec systemd-inhibit --what=handle-power-key:shutdown:sleep --mode=block \
+        --who='RG353V installer' --why='Writing the internal eMMC' \
+        sh -c 'printf "ready\n"; cat >/dev/null'
+}
+guard_pid=${POWER_GUARD_PID:-}
+guard_input=${POWER_GUARD[1]:-}
+guard_output=${POWER_GUARD[0]:-}
+release_power_guard() {
+    if [[ -n $guard_input ]]; then
+        exec {guard_input}>&-
+    fi
+    if [[ -n $guard_pid ]]; then
+        for _ in {1..20}; do
+            if ! kill -0 "$guard_pid" 2>/dev/null; then
+                wait "$guard_pid" 2>/dev/null || true
+                return
+            fi
+            sleep 0.1
+        done
+        kill "$guard_pid" 2>/dev/null || true
+    fi
+}
+trap release_power_guard EXIT
+if [[ -z $guard_output ]] || ! read -r -t 10 guard_ready <&"$guard_output" || [[ $guard_ready != ready ]]; then
+    fail 'Could not inhibit shutdown. No installation writes have been made.'
+fi
+
 # Remove both old GPT headers before copying the verified image body.
 # Its primary GPT and first-stage loader are published only after readback.
-echo "Writing Debian to $target. Keep the device powered on."
+echo "Writing Debian to $target. Do not power off the device."
 dd if=/dev/zero of="$target" bs=512 count=2048 seek=$((target_bytes / sector_size - 2048)) conv=notrunc,fsync status=none
 dd if=/dev/zero of="$target" bs=1M count=1 conv=notrunc,fsync status=none
 xz -dc body.img.xz | dd of="$target" bs=1M seek=1 count="$body_blocks" iflag=fullblock conv=notrunc,fsync status=progress
@@ -213,5 +258,7 @@ e2fsck -fn "$target_root"
 filesystem_uuid=$(blkid -p -s UUID -o value "$target_root")
 [[ ${filesystem_uuid,,} == "$root_uuid" ]] || fail 'The root filesystem UUID changed during expansion.'
 sync
+release_power_guard
+trap - EXIT
 
 echo 'Installation complete and verified. Power off, remove the installer SD card, then start the RG353V.'

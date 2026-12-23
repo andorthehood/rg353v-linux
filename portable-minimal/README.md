@@ -1,4 +1,4 @@
-# RG353V Portable Linux
+# RG353V Portable Minimal
 
 A barebones Debian 13 ARM64 system for the Anbernic RG353V. It boots directly to a Linux login prompt from a microSD card using a patched mainline Linux 6.12 LTS kernel and includes Debian's standard package management.
 
@@ -33,7 +33,7 @@ Keep the donor file on the build machine. The builder reads it directly.
 
 ### Build the SD image
 
-From the cloned repository, enter the `portable/` directory before running the build and flashing commands below. Substitute the donor file's actual path. Compressed `.img.xz` and extracted `.img` files are supported. Select a boot profile with `BOOT_PROFILE` according to the display revision.
+From the cloned repository, enter the `portable-minimal/` directory before running the build and flashing commands below. Substitute the donor file's actual path. Compressed `.img.xz` and extracted `.img` files are supported. Select a boot profile with `BOOT_PROFILE` according to the display revision.
 
 | Profile | Kernel | Validation |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ From the cloned repository, enter the `portable/` directory before running the b
 Build with the validated V2 profile by default.
 
 ```sh
-cd portable
+cd portable-minimal
 ./scripts/build-image.sh "$donor"
 ```
 
@@ -53,7 +53,7 @@ For a V1 RG353V, select the V1 profile.
 BOOT_PROFILE=mainline-v1 ./scripts/build-image.sh "$donor"
 ```
 
-The result is `build/rg353v-linux.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a FAT boot partition with Linux 6.12, an initramfs and both panel device trees, and a new ext4 Debian root partition. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
+The result is `build/rg353v-portable-minimal.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a FAT boot partition with Linux 6.12, an initramfs and both panel device trees, and a new ext4 Debian root partition. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
 
 The builder checks the donor board and boot layout, verifies the new partition table and both filesystems, and compares the embedded boot and root data with the generated artifacts. Downloaded sources and intermediate build files are cached in Docker volume `anbernic-rg353v-linux-build`. Debian package versions depend on the repositories at build time.
 
@@ -64,7 +64,7 @@ On macOS, identify the blank SD card with `diskutil list` and substitute its act
 ```sh
 disk=/dev/disk4
 diskutil info "$disk"
-sudo ./scripts/flash-image-macos.sh build/rg353v-linux.img "$disk"
+sudo ./scripts/flash-image-macos.sh build/rg353v-portable-minimal.img "$disk"
 ```
 
 The flasher requires a card reader that reports the target as a writable, removable Secure Digital card. It verifies the image checksum, replaces its partition layout, reads back the written bytes and ejects the card. It writes the partition table last so macOS cannot mount and modify the FAT boot volume before its data is verified. The image is compact, leaving remaining card capacity unallocated for expansion later.

@@ -1,6 +1,6 @@
-# RG353V Internal Storage Installer
+# RG353V Installer Minimal
 
-This project builds a bootable microSD card that installs the same barebones Debian system as [portable](../portable/README.md) into the RG353V's internal eMMC. The installed system uses the ArkOS-compatible boot chain, patched Linux 6.12 kernel and the same console, Wi-Fi, SSH, Bluetooth, audio and battery support.
+This project builds a bootable microSD card that installs the same barebones Debian system as [portable-minimal](../portable-minimal/README.md) into the RG353V's internal eMMC. The installed system uses the ArkOS-compatible boot chain, patched Linux 6.12 kernel and the same console, Wi-Fi, SSH, Bluetooth, audio and battery support.
 
 **Installation replaces Android and all existing data on the internal eMMC.** It creates a fresh Debian system with the default login credentials and uses the available internal storage. No settings from the running installer SD card are transferred.
 
@@ -8,48 +8,37 @@ The RG353VS has no internal eMMC and is unsupported by this installer. Internal 
 
 ## Build the installer SD image
 
-Use the same ARM64 Docker build environment and the same official RG353V ArkOS donor image described in the [portable installation guide](../portable/README.md#download-the-donor).
+Use the same ARM64 Docker build environment and the same official RG353V ArkOS donor image described in the [portable-minimal guide](../portable-minimal/README.md#download-the-donor).
 
 From the repository root, run:
 
 ```sh
-cd installer
+cd installer-minimal
 donor="$HOME/Downloads/ArkOS_RG353V_v2.0_02092025.img.xz"
 ./scripts/build-image.sh "$donor"
 ```
 
-The output is `build/rg353v-installer.img` and its SHA-256 checksum. The V2 LCD profile is selected by default. For V1 hardware, run `BOOT_PROFILE=mainline-v1 ./scripts/build-image.sh "$donor"`.
+The output is `build/rg353v-installer-minimal.img` and its SHA-256 checksum. The V2 LCD profile is selected by default. For V1 hardware, run `BOOT_PROFILE=mainline-v1 ./scripts/build-image.sh "$donor"`.
 
 Flash the installer image to a microSD card (16 GB or larger). On macOS, use `diskutil list` to identify the actual whole SD disk, then run:
 
 ```sh
-sudo ../portable/scripts/flash-image-macos.sh build/rg353v-installer.img /dev/disk4
+sudo ../portable-minimal/scripts/flash-image-macos.sh build/rg353v-installer-minimal.img /dev/disk4
 ```
 
 Substitute the real SD device identifier for `/dev/disk4`. The flasher replaces the selected SD card and verifies its contents before ejecting it.
 
 ## Install Debian to internal storage
 
-1. Insert the installer SD card in TF1 and connect a wired USB keyboard.
+1. Insert the installer SD card in TF1.
 2. Make sure the handheld has at least 60% battery charge. Keep it powered throughout the installation.
-3. Power on the RG353V and log in using `anbernic` / `anbernic`.
-4. Run the preflight check, which identifies the eMMC, checks its boot configuration and validates the installation payload without writing to it. Payload verification can take several minutes.
+3. Power on the RG353V. The installer opens directly on the display and checks the eMMC, its boot configuration and the installation payload. Payload verification can take several minutes.
+4. When the confirmation screen appears, press the handheld's **START** button to erase Android and install Debian. Installation starts only after this confirmation. Wait until installation and verification finish.
+5. Briefly press the power button, wait for the power LED to turn off, remove the installer SD card, and power on again.
 
-   ```sh
-   sudo rg353v-install --check
-   ```
+If the preflight check reports a problem, correct it and press START to check again. No login or USB keyboard is required for the installer.
 
-5. To start the installation, run:
-
-   ```sh
-   sudo rg353v-install
-   ```
-
-   Confirm the destructive operation by entering `ERASE ANDROID` when prompted. Wait until installation and verification finish.
-
-6. Shut down using `sudo poweroff`, wait for the power LED to turn off, remove the installer SD card, and power on again.
-
-The internal system uses the same default user and password as the portable system. Follow the [Wi-Fi, SSH, Bluetooth and audio instructions](../portable/README.md#connect-to-wi-fi) to set it up.
+The internal system uses the same default user and password as the portable system. Follow the [Wi-Fi, SSH, Bluetooth and audio instructions](../portable-minimal/README.md#connect-to-wi-fi) to set it up.
 
 ## Boot and recovery
 

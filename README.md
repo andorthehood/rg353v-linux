@@ -6,7 +6,7 @@ A barebones Debian ARM64 system for the Anbernic RG353V, using a patched mainlin
 
 | Project | Purpose | Status |
 | --- | --- | --- |
-| [portable](portable/README.md) | Boot Debian from the TF1 microSD card while retaining the Android installation in internal storage. | Hardware verified (V2 LCD) |
-| [installer](installer/README.md) | Create a bootable SD installer that installs a fresh copy of the same Debian system into the RG353V's internal eMMC, replacing Android. | Internal boot requires hardware validation |
+| [portable-minimal](portable-minimal/README.md) | Boot Debian from the TF1 microSD card while retaining the Android installation in internal storage. | Hardware verified (V2 LCD) |
+| [installer-minimal](installer-minimal/README.md) | Boot a standalone SD installer and press START to install the same Debian system into internal eMMC, replacing Android. | Internal boot requires hardware validation |
 
 Both projects use the same Debian root filesystem, kernel, hardware drivers and display profiles. Each project has its own build and installation instructions.

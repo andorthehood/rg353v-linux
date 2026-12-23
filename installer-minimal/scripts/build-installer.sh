@@ -91,16 +91,17 @@ rm -f -- "$staging/etc/resolv.conf"
 touch "$staging/etc/resolv.conf"
 
 install -D -m 0755 /work/installer/rg353v-install.sh "$staging/usr/local/sbin/rg353v-install"
-cat > "$staging/etc/motd" <<'MOTD'
-RG353V Linux installer
+cc -std=c11 -O2 -Wall -Wextra -Werror /work/installer/wait-for-start.c -o "$work_dir/rg353v-wait-for-start"
+install -D -m 0755 "$work_dir/rg353v-wait-for-start" "$staging/usr/local/libexec/rg353v-wait-for-start"
+install -D -m 0755 /work/installer/rg353v-installer-console.sh "$staging/usr/local/sbin/rg353v-installer-console"
+install -D -m 0644 /work/installer/rg353v-installer.service "$staging/etc/systemd/system/rg353v-installer.service"
+chroot "$staging" systemctl --root=/ disable getty@tty1.service
+chroot "$staging" systemctl --root=/ mask getty@tty1.service
+chroot "$staging" systemctl --root=/ enable rg353v-installer.service
 
-Run sudo rg353v-install to install Linux on the internal eMMC.
-This erases Android and all data on the internal drive.
-MOTD
-
-OUTPUT_DIR="$output_dir" IMAGE_NAME=rg353v-installer.img \
+OUTPUT_DIR="$output_dir" IMAGE_NAME=rg353v-installer-minimal.img \
     ROOTFS_DIR="$staging" /work/scripts/assemble-stock-compatible-image.sh
-installer_ids=$(image_root_ids "$output_dir/rg353v-installer.img")
+installer_ids=$(image_root_ids "$output_dir/rg353v-installer-minimal.img")
 read -r installer_partuuid installer_uuid <<< "$installer_ids"
 if [[ "$installer_partuuid" == "$internal_partuuid" || "$installer_uuid" == "$internal_uuid" ]]; then
     echo 'Installer SD and internal image have duplicate root filesystem identities.' >&2
