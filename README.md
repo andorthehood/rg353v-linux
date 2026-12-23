@@ -8,7 +8,7 @@ The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`
 
 - The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
-- The Wi-Fi adapter is detected as `wlan0`. Wi-Fi connection, V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
+- The Wi-Fi adapter (`wlan0`) connects to a local network and responds to pings from another device. V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
 
 ## Set up a blank SD card
 
