@@ -9,7 +9,8 @@ The stock-compatible image has been tested on an RG353V with the V2 LCD (`38 21`
 - The Debian login prompt, USB keyboard and V2 LCD work on the tested device. Short-press shutdown and subsequent power-on work on battery power.
 - Boot logs confirm the framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading.
 - The Wi-Fi adapter (`wlan0`) connects to a local network, and SSH login works from another computer.
-- Built-in speaker playback works through the RK817 codec. Headphone and HDMI audio, V1 LCD, Bluetooth pairing, battery and suspend support require hardware testing.
+- Built-in speaker playback works through the RK817 codec.
+- Battery capacity, voltage, current and discharging state are readable through the RK817 power-supply driver. Charging, headphone and HDMI audio, V1 LCD, Bluetooth pairing and suspend support require further hardware testing.
 
 ## Set up a blank SD card
 
@@ -160,6 +161,18 @@ amixer -c rk817int sset "Playback Mux" HP
 ```
 
 Select `SPK` in `Playback Mux` to return to the speaker. Run `sudo alsactl store rk817int` to save the mixer settings.
+
+## Battery status
+
+The RK817 power-supply driver exposes battery and charger information through sysfs.
+
+```sh
+cat /sys/class/power_supply/rk817-battery/capacity
+cat /sys/class/power_supply/rk817-battery/status
+cat /sys/class/power_supply/rk817-charger/online
+```
+
+Capacity is reported as a percentage. The charger reports `1` when connected and `0` when disconnected. Battery voltage and current are available as `voltage_avg` in microvolts and `current_avg` in microamps. Negative current indicates discharge. [Linux power-supply documentation](https://docs.kernel.org/power/power_supply_class.html)
 
 ## Switch display profiles
 
