@@ -7,15 +7,31 @@ build_dir=$(realpath "$build_dir")
 rootfs="$build_dir/rootfs"
 complete="$build_dir/rootfs.complete"
 
+# Linux longterm release from https://www.kernel.org/.
+kernel_version=6.12.123
+expected_release="$kernel_version-rg353v"
+kernel_sha256=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+panel_patch="$script_dir/patches/rg353v-st7703-fix.patch"
+panel_patch_sha256=$(sha256sum "$panel_patch" | cut -d ' ' -f1)
+
 if [[ $(id -u) != 0 || $(uname -m) != aarch64 ]]; then
     echo 'Run this script as root inside a Linux ARM64 build environment.' >&2
     exit 1
 fi
+reuse_userspace=false
 if [[ -f "$complete" && -s "$rootfs/boot/Image" && -s "$rootfs/boot/initrd.img" && -s "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" ]]; then
-    echo "Reusing completed root filesystem: $rootfs"
-    exit 0
-fi
-if [[ -e "$rootfs" || -e "$complete" ]]; then
+    if [[ $(head -n1 "$complete") == "$expected_release" ]] && [[ -s "$rootfs/lib/modules/$expected_release/modules.dep" ]]; then
+        if grep -Fxq "panel_patch_sha256=$panel_patch_sha256" "$complete"; then
+            echo "Reusing completed root filesystem: $rootfs"
+            exit 0
+        fi
+        # A previous build has a compatible Debian userspace. Refresh its
+        # kernel in a separate staging directory before replacing the cache.
+        reuse_userspace=true
+    fi
+    echo "Refreshing the stale root filesystem: $rootfs"
+elif [[ -e "$rootfs" || -e "$complete" ]]; then
     echo "Incomplete or invalid rootfs output in $build_dir; move it aside and rerun." >&2
     exit 1
 fi
@@ -25,9 +41,6 @@ if [[ -z ${JOBS:-} && $jobs -gt 4 ]]; then
     jobs=4
 fi
 
-# Linux longterm release from https://www.kernel.org/.
-kernel_version=6.12.123
-kernel_sha256=392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5
 archive="linux-$kernel_version.tar.xz"
 kernel_source="$build_dir/linux-$kernel_version"
 kernel_build="$build_dir/linux-build"
@@ -40,6 +53,18 @@ fi
 printf '%s  %s\n' "$kernel_sha256" "$build_dir/$archive" | sha256sum --check
 if [[ ! -f "$kernel_source/Makefile" ]]; then
     tar -xf "$build_dir/$archive" -C "$build_dir"
+fi
+
+# The patch fixes the ST7703 initialization sequence for the RG353V V2
+# display. A cached kernel source tree may already contain the patch.
+patch_args=(--directory="$kernel_source" --strip=1 --batch --forward --fuzz=0)
+if patch "${patch_args[@]}" --dry-run --silent < "$panel_patch"; then
+    patch "${patch_args[@]}" < "$panel_patch"
+elif patch "${patch_args[@]}" --reverse --dry-run --silent < "$panel_patch"; then
+    echo 'The RG353V V2 display fix is already applied.'
+else
+    echo "The display patch does not match the cached kernel source: $kernel_source" >&2
+    exit 1
 fi
 mkdir -p "$kernel_build"
 
@@ -111,6 +136,10 @@ done
 
 "${make_kernel[@]}" -j"$jobs" Image modules dtbs
 kernel_release=$("${make_kernel[@]}" --no-print-directory -s kernelrelease)
+if [[ "$kernel_release" != "$expected_release" ]]; then
+    echo "Unexpected kernel release: $kernel_release (expected $expected_release)" >&2
+    exit 1
+fi
 
 # Build in a temporary directory, so an interrupted run cannot look complete.
 staging=$(mktemp -d "$build_dir/.rootfs.XXXXXX")
@@ -136,6 +165,10 @@ cleanup_rootfs() {
 trap cleanup_rootfs EXIT
 
 export DEBIAN_FRONTEND=noninteractive
+if [[ "$reuse_userspace" == true ]]; then
+    cp -a --reflink=auto "$rootfs/." "$staging/"
+    rm -rf -- "$staging/usr/lib/modules/$kernel_release"
+else
 packages=(
     systemd-sysv udev dbus sudo passwd kbd initramfs-tools kmod e2fsprogs
     iproute2 iputils-ping ca-certificates less usbutils evtest
@@ -166,6 +199,7 @@ chroot "$staging" chage -d 0 anbernic
 chroot "$staging" passwd -l root
 chroot "$staging" systemctl --root=/ set-default multi-user.target
 chroot "$staging" systemctl --root=/ enable getty@tty1.service
+fi
 
 mkdir -p "$staging/boot/dtbs/rockchip"
 install -m 0644 "$kernel_build/arch/arm64/boot/Image" "$staging/boot/Image"
@@ -182,7 +216,11 @@ printf '%s\n' 'COMPRESS=gzip' 'MODULES=most' > "$staging/etc/initramfs-tools/con
 mount --bind /dev "$staging/dev"
 mount --bind /proc "$staging/proc"
 mount --bind /sys "$staging/sys"
-chroot "$staging" update-initramfs -c -k "$kernel_release"
+if [[ "$reuse_userspace" == true ]]; then
+    chroot "$staging" update-initramfs -u -k "$kernel_release"
+else
+    chroot "$staging" update-initramfs -c -k "$kernel_release"
+fi
 cp "$staging/boot/initrd.img-$kernel_release" "$staging/boot/initrd.img"
 umount "$staging/sys" "$staging/proc" "$staging/dev"
 
@@ -196,7 +234,36 @@ touch "$staging/etc/resolv.conf"
 test -s "$staging/boot/Image"
 test -s "$staging/boot/initrd.img"
 test -s "$staging/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"
-mv "$staging" "$rootfs"
+test -s "$staging/lib/modules/$kernel_release/modules.dep"
+
+# Keep the previous cache until the new kernel, modules and initramfs have
+# all been built and installed. Publish the completion marker last.
+new_complete=$(mktemp "$build_dir/.rootfs-complete.XXXXXX")
+printf '%s\npanel_patch_sha256=%s\n' "$kernel_release" "$panel_patch_sha256" > "$new_complete"
+previous_rootfs=''
+if [[ -d "$rootfs" ]]; then
+    previous_rootfs=$(mktemp -d "$build_dir/.rootfs-previous.XXXXXX")
+    mv "$rootfs" "$previous_rootfs/rootfs"
+fi
+if ! mv "$staging" "$rootfs"; then
+    if [[ -n "$previous_rootfs" ]]; then
+        mv "$previous_rootfs/rootfs" "$rootfs"
+        rmdir "$previous_rootfs"
+    fi
+    rm -f -- "$new_complete"
+    exit 1
+fi
+if ! mv -f "$new_complete" "$complete"; then
+    mv "$rootfs" "$staging"
+    if [[ -n "$previous_rootfs" ]]; then
+        mv "$previous_rootfs/rootfs" "$rootfs"
+        rmdir "$previous_rootfs"
+    fi
+    rm -f -- "$new_complete"
+    exit 1
+fi
 trap - EXIT
-printf '%s\n' "$kernel_release" > "$complete"
+if [[ -n "$previous_rootfs" ]]; then
+    rm -rf -- "$previous_rootfs"
+fi
 printf 'Root filesystem ready at %s\n' "$rootfs"

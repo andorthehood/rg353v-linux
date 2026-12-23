@@ -18,6 +18,11 @@ docker_arguments=(
     --mount "type=volume,source=$build_volume,target=/work/build"
 )
 donor_format=''
+boot_profile=${BOOT_PROFILE:-legacy}
+case "$boot_profile" in
+    legacy|mainline-v1|mainline-v2) ;;
+    *) echo "Unknown boot profile: $boot_profile" >&2; exit 1 ;;
+esac
 if (( $# == 1 )); then
     donor_path=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
     test -s "$donor_path"
@@ -36,6 +41,7 @@ docker build --platform linux/arm64 -t "$builder_image" "$project_dir"
 # ownership and device nodes needed by debootstrap and the kernel build.
 docker run "${docker_arguments[@]}" \
     -e "DONOR_FORMAT=$donor_format" \
+    -e "BOOT_PROFILE=$boot_profile" \
     -e "JOBS=${JOBS:-6}" \
     "$builder_image" bash -ec '
         /work/scripts/build-rootfs.sh

@@ -8,6 +8,13 @@ build_dir=${BUILD_DIR:-/work/build}
 output_dir=${OUTPUT_DIR:-/output}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 image_name=rg353v-stage1-stock-compatible.img
+boot_profile=${BOOT_PROFILE:-legacy}
+case "$boot_profile" in
+    legacy) default_config=extlinux-legacy.conf ;;
+    mainline-v1) default_config=extlinux-mainline.conf ;;
+    mainline-v2) default_config=extlinux-mainline-v2.conf ;;
+    *) echo "Unknown boot profile: $boot_profile" >&2; exit 1 ;;
+esac
 sector_size=512
 boot_start=32768
 loader_start=64
@@ -155,13 +162,15 @@ boot_files="$tmp_dir/boot-files"
 mkdir -p "$boot_files/extlinux"
 cp "$source_files/Image" "$boot_files/Image"
 cp "$legacy_output/legacy-boot/rk3566-stage1-clean.dtb" "$boot_files/"
-cp "$legacy_output/legacy-boot/extlinux.conf" "$boot_files/extlinux/"
-# Keep the experimental mainline kernel and secondary configuration available
-# without selecting them by default.
+cp "$legacy_output/legacy-boot/$default_config" "$boot_files/extlinux/extlinux.conf"
+cp "$legacy_output/legacy-boot/extlinux-legacy.conf" "$boot_files/extlinux/"
+# Keep both mainline panel variants and the legacy fallback available.
 cp "$legacy_output/legacy-boot/Image-mainline" "$boot_files/"
 cp "$legacy_output/legacy-boot/initrd-mainline.img" "$boot_files/"
 cp "$legacy_output/legacy-boot/rg353v-mainline.dtb" "$boot_files/"
+cp "$legacy_output/legacy-boot/rg353v-mainline-v2.dtb" "$boot_files/"
 cp "$legacy_output/legacy-boot/extlinux-mainline.conf" "$boot_files/extlinux/"
+cp "$legacy_output/legacy-boot/extlinux-mainline-v2.conf" "$boot_files/extlinux/"
 
 boot_img="$tmp_dir/boot.fat"
 truncate -s "$((boot_size * sector_size))" "$boot_img"

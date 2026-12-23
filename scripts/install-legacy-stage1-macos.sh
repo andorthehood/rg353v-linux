@@ -62,7 +62,8 @@ test -s "$boot_mount/uInitrd"
 test -s "$boot_mount/rk3566-OC.dtb"
 test -s "$boot_mount/extlinux/extlinux.conf"
 
-boot_files=(Image-mainline initrd-mainline.img rg353v-mainline.dtb rk3566-stage1-clean.dtb)
+boot_files=(Image-mainline initrd-mainline.img rg353v-mainline.dtb rg353v-mainline-v2.dtb rk3566-stage1-clean.dtb)
+boot_configs=(extlinux-legacy.conf extlinux-mainline.conf extlinux-mainline-v2.conf)
 required_bytes=0
 for file in "${boot_files[@]}"; do
     if [[ ! -s "$build_dir/legacy-boot/$file" ]]; then
@@ -77,7 +78,12 @@ for file in "${boot_files[@]}"; do
         required_bytes=$((required_bytes + file_size))
     fi
 done
-test -s "$build_dir/legacy-boot/extlinux.conf"
+for file in extlinux.conf "${boot_configs[@]}"; do
+    if [[ ! -s "$build_dir/legacy-boot/$file" ]]; then
+        echo "Missing boot configuration: $file" >&2
+        exit 1
+    fi
+done
 required_bytes=$((required_bytes + 1048576))
 available_bytes=$(df -Pk "$boot_mount" | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }')
 if (( available_bytes < required_bytes )); then
@@ -86,10 +92,12 @@ if (( available_bytes < required_bytes )); then
 fi
 
 partition_uuid=$(disk_info "$root_partition" DiskUUID | tr '[:upper:]' '[:lower:]')
-if [[ -z "$partition_uuid" ]] || ! grep -Fq "root=PARTUUID=$partition_uuid " "$build_dir/legacy-boot/extlinux.conf"; then
-    echo "The replacement root filesystem does not match the card's boot UUID." >&2
-    exit 1
-fi
+for file in extlinux.conf "${boot_configs[@]}"; do
+    if [[ -z "$partition_uuid" ]] || ! grep -Fq "root=PARTUUID=$partition_uuid " "$build_dir/legacy-boot/$file"; then
+        echo "The root partition UUID does not match boot configuration: $file" >&2
+        exit 1
+    fi
+done
 diskutil unmountDisk "$disk"
 echo "Writing Debian to $root_partition."
 dd if="$image" of="$raw_root" bs=1m
@@ -107,6 +115,10 @@ boot_mount=$(disk_info "$boot_partition" MountPoint)
 for file in "${boot_files[@]}"; do
     cp "$build_dir/legacy-boot/$file" "$boot_mount/$file"
     cmp "$build_dir/legacy-boot/$file" "$boot_mount/$file"
+done
+for file in "${boot_configs[@]}"; do
+    cp "$build_dir/legacy-boot/$file" "$boot_mount/extlinux/$file"
+    cmp "$build_dir/legacy-boot/$file" "$boot_mount/extlinux/$file"
 done
 cp "$build_dir/legacy-boot/extlinux.conf" "$boot_mount/extlinux/extlinux.conf.new"
 mv "$boot_mount/extlinux/extlinux.conf.new" "$boot_mount/extlinux/extlinux.conf"

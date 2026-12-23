@@ -29,6 +29,25 @@ cp "$rootfs/boot/Image" "$output_dir/legacy-boot/Image-mainline"
 cp "$rootfs/boot/initrd.img" "$output_dir/legacy-boot/initrd-mainline.img"
 cp "$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb" "$output_dir/legacy-boot/rg353v-mainline.dtb"
 
+# The upstream RG353V DTB defaults to the V1 NV3051D panel. Build a V2
+# ST7703 variant with the same LCD supply, as in the upstream RG353PS DTB.
+mainline_v2_dtb="$output_dir/legacy-boot/rg353v-mainline-v2.dtb"
+panel=/dsi@fe060000/panel@0
+cp "$output_dir/legacy-boot/rg353v-mainline.dtb" "$mainline_v2_dtb"
+panel_supply=$(fdtget -t x "$mainline_v2_dtb" "$panel" vdd-supply)
+fdtput -t s "$mainline_v2_dtb" "$panel" compatible anbernic,rg353v-panel-v2
+fdtput -t x "$mainline_v2_dtb" "$panel" vcc-supply "$panel_supply"
+fdtput -t x "$mainline_v2_dtb" "$panel" iovcc-supply "$panel_supply"
+fdtput -d "$mainline_v2_dtb" "$panel" vdd-supply
+
+# Use the vendor PWM brightness curve instead of the synthesized mainline
+# defaults, which made the confirmed V2 panel quite dim at the console.
+vendor_brightness_levels=$(fdtget -t u "$legacy_dtb" /backlight brightness-levels)
+read -r -a brightness_levels <<< "$vendor_brightness_levels"
+default_brightness=$(fdtget -t u "$legacy_dtb" /backlight default-brightness-level)
+fdtput -t u "$mainline_v2_dtb" /backlight brightness-levels "${brightness_levels[@]}"
+fdtput -t u "$mainline_v2_dtb" /backlight default-brightness-level "$default_brightness"
+
 # Keep the board's display setup and cap its overclocked CPU operating points.
 safe_dtb="$output_dir/legacy-boot/rk3566-stage1-clean.dtb"
 cp "$legacy_dtb" "$safe_dtb"
@@ -53,6 +72,7 @@ LABEL Debian
   FDT /rk3566-stage1-clean.dtb
   APPEND root=PARTUUID=$root_partuuid rootfstype=ext4 rootwait rw console=ttyFIQ0,1500000 console=tty1 consoleblank=0 loglevel=7 logo.nologo systemd.show_status=1 video=HDMI-A-1:1280x720@60
 EOF
+cp "$output_dir/legacy-boot/extlinux.conf" "$output_dir/legacy-boot/extlinux-legacy.conf"
 
 cat > "$output_dir/legacy-boot/extlinux-mainline.conf" <<EOF
 LABEL Debian
@@ -60,6 +80,14 @@ LABEL Debian
   INITRD /initrd-mainline.img
   FDT /rg353v-mainline.dtb
   APPEND root=PARTUUID=$root_partuuid rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty0 consoleblank=0 loglevel=7 logo.nologo systemd.show_status=1
+EOF
+
+cat > "$output_dir/legacy-boot/extlinux-mainline-v2.conf" <<EOF
+LABEL Debian
+  LINUX /Image-mainline
+  INITRD /initrd-mainline.img
+  FDT /rg353v-mainline-v2.dtb
+  APPEND root=PARTUUID=$root_partuuid rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty0 consoleblank=0 quiet loglevel=3 logo.nologo systemd.show_status=false systemd.restore_state=0
 EOF
 
 echo "Android-compatible root filesystem ready: $image"

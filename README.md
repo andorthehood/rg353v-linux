@@ -4,9 +4,9 @@ A minimal Debian ARM64 system for the Anbernic RG353V. The goal is to build it i
 
 ## Current status
 
-Stage 1 has reached the Debian 13 login prompt on real RG353V hardware from a complete, freshly built SD image. The verified image uses the publicly available February 2025 ArkOS donor's stock-compatible boot chain and Linux 4.19.172 kernel, while preserving the original Android installation on the internal eMMC. An earlier in-place conversion of a November 2023 ArkOS card was also successful.
+Stage 1 has reached the Debian 13 login prompt on real RG353V hardware with both Linux 4.19.172 and the patched mainline Linux 6.12.123 LTS kernel. Both use the publicly available February 2025 ArkOS donor's stock-compatible boot chain, while preserving the original Android installation on the internal eMMC. Mainline was verified on an RG353V with the V2 LCD (`38 21`).
 
-U-Boot 2025.10 and Linux 6.12.123 LTS also build successfully. The standalone mainline SD image and boot through the existing vendor loader still require hardware testing. Interactive keyboard login, Wi-Fi, SSH, Bluetooth and Wayland are future milestones.
+The mainline boot journal also confirms framebuffer console, Panfrost GPU initialization and RTL8821CS Bluetooth firmware loading. Wi-Fi still reports SDIO timeout errors, and interactive keyboard login, network access, Bluetooth pairing, power management and Wayland require testing. Standalone U-Boot 2025.10 builds successfully and remains experimental.
 
 ## Set up a blank SD card
 
@@ -28,13 +28,27 @@ Keep the donor file on the build machine. The builder reads it directly.
 
 ### Build the SD image
 
-Run the following command from the cloned project directory, substituting the donor file's actual path. Compressed `.img.xz` and extracted `.img` files are supported.
+Run the following command from the cloned project directory, substituting the donor file's actual path. Compressed `.img.xz` and extracted `.img` files are supported. Select a boot profile with `BOOT_PROFILE` according to the display revision.
+
+| Profile | Kernel | Validation |
+| --- | --- | --- |
+| `legacy` (default) | Vendor Linux 4.19.172 | Login prompt verified; vendor kernel detects the panel |
+| `mainline-v2` | Patched Linux 6.12.123 | Login prompt and V2 LCD verified |
+| `mainline-v1` | Linux 6.12.123 | V1 LCD requires hardware testing |
+
+For a known V2 RG353V, build with the validated mainline profile.
+
+```sh
+BOOT_PROFILE=mainline-v2 ./scripts/build-stage1.sh "$donor"
+```
+
+For a device with an unknown panel revision, the default legacy profile provides a working console from which the panel can be identified.
 
 ```sh
 ./scripts/build-stage1.sh "$donor"
 ```
 
-The result is `build/rg353v-stage1-stock-compatible.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a fresh FAT boot partition with the vendor kernel and corrected device tree, and a new ext4 Debian root partition. The original ArkOS Linux and games filesystems are omitted. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
+The result is `build/rg353v-stage1-stock-compatible.img` and its SHA-256 checksum. It contains the vendor loader region, the two required loader/resource GPT partitions, a fresh FAT boot partition with both kernels and their device trees, and a new ext4 Debian root partition. The original ArkOS Linux and games filesystems are omitted. The Debian filesystem is assembled with `debootstrap` and boots to `multi-user.target`.
 
 The builder checks the donor board and kernel configuration, verifies the new partition table and both filesystems, and compares the embedded boot and root data with the generated artifacts. Downloaded sources and intermediate build files are cached in Docker volume `anbernic-rg353v-stage1-build`. Debian package versions depend on the repositories at build time.
 
@@ -59,6 +73,19 @@ The flasher checks that the target is a writable, removable Secure Digital card,
 5. Run `uname -a`, `cat /etc/os-release` and `lsblk` to confirm the system.
 6. Shut down using `sudo poweroff` before removing the card.
 
+## Switch kernels or display profiles
+
+Both kernels use the same Debian root partition and compatible SD boot chain. The FAT `BOOT` partition contains `extlinux/extlinux-legacy.conf`, `extlinux/extlinux-mainline.conf` (V1) and `extlinux/extlinux-mainline-v2.conf` (V2). To switch an existing card to the validated mainline V2 profile on macOS, copy its configuration over the active one.
+
+```sh
+cp /Volumes/BOOT/extlinux/extlinux-mainline-v2.conf /Volumes/BOOT/extlinux/extlinux.conf
+diskutil eject /dev/disk4
+```
+
+Use the actual SD device identifier for ejection. The same procedure with `extlinux-legacy.conf` restores the verified vendor-kernel profile.
+
+On the vendor kernel, `sudo dmesg | grep 'panel id:'` identifies the display. `38 21` is V2 (ST7703), and `30 52` is V1 (NV3051D). [Upstream U-Boot panel identification](https://lists.u-boot-project.org/pipermail/u-boot/2024-January/543740.html)
+
 ## Hardware findings from the first boot
 
 - The root identifier for a direct boot without an initramfs is the SD root partition's GPT `PARTUUID`. Its value is different from the ext4 filesystem UUID.
@@ -68,6 +95,13 @@ The flasher checks that the target is a writable, removable Secure Digital card,
 - `logo.nologo` and a higher kernel log level made the console visible during diagnosis. A quiet boot hid the root-device wait behind the old ArkOS splash screen.
 - The generated ext4 filesystem disables the newer `orphan_file` feature for compatibility with the legacy kernel.
 - macOS automatically mounted the new FAT boot volume and added filesystem metadata during the first full-image verification. The loader region, Debian filesystem and individual boot files were subsequently verified independently before the successful hardware boot. The flasher now verifies the image body before publishing the partition table, keeping the FAT filesystem unmounted during that check.
+
+## Mainline V2 display findings
+
+- The mainline kernel booted to `multi-user.target` even when its LCD was distorted or black. Persistent systemd journals confirmed the kernel, framebuffer and `getty@tty1.service` were running.
+- The upstream RG353V device tree defaults to the V1 LCD. The V2 variant selects `anbernic,rg353v-panel-v2`, replaces `vdd-supply` with `vcc-supply` and `iovcc-supply`, and keeps both supplied by the existing LCD regulator, following the [upstream RG353PS device tree](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg353ps.dts).
+- The ST7703 driver's V2 initialization sequence still uses two incorrect vendor register values in Linux 6.12.123. Ao Zhong's two-line fix changes `SETVCOM` to `7f 7f` and `SETPOWER_EXT` to `26 62`. Including this patch restored the V2 console on our hardware. [ROCKNIX patch](https://github.com/ROCKNIX/distribution/blob/next/projects/ROCKNIX/devices/RK3566/patches/linux/0003-drm-panel-st7703-Fix-Panel-Initialization-for-Anbern.patch)
+- The mainline PWM backlight driver synthesizes a brightness table when the device tree omits it. Copying the original vendor table and default level into the V2 DTB improved the screen brightness. The quiet profile prevents the old saved brightness value from being restored and suppresses kernel and systemd boot messages on the console.
 
 ## Standalone mainline image (experimental)
 
