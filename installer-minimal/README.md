@@ -4,7 +4,11 @@ This project builds a bootable microSD card that installs the same barebones Deb
 
 **Installation replaces Android and all existing data on the internal eMMC.** It creates a fresh Debian system with the default login credentials and uses the available internal storage. No settings from the running installer SD card are transferred.
 
-The RG353VS has no internal eMMC and is unsupported by this installer. Internal boot remains unverified on hardware.
+The RG353VS has no internal eMMC and is unsupported by this installer.
+
+## Hardware verification
+
+The installer has been tested on an RG353V with the V2 LCD and 32 GB internal eMMC, using Linux 6.12.123. Installation completed using the START-button confirmation and the handheld booted directly into Debian after removing the installer SD card. SSH verification confirmed the ext4 root filesystem on `/dev/mmcblk0p4`, expanded to approximately 29 GiB, and the Wi-Fi, SSH and Bluetooth services running. A short power-button shutdown and subsequent internal boot also succeeded, including automatic Wi-Fi reconnection. The V1 LCD profile requires hardware testing.
 
 ## Build the installer SD image
 
