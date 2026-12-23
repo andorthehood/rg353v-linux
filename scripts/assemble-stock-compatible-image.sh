@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a complete SD image from a stock-compatible RG353V ArkOS image and
-# our Debian rootfs. The donor is read only; no block devices are accessed.
+# Build a complete SD image with the ArkOS-compatible vendor bootloader and
+# our mainline kernel and Debian rootfs. The donor is read only; no block
+# devices are accessed.
 donor=${ARKOS_IMAGE:?Set ARKOS_IMAGE to an extracted RG353V ArkOS .img file}
 build_dir=${BUILD_DIR:-/work/build}
 output_dir=${OUTPUT_DIR:-/output}
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 image_name=rg353v-stage1-stock-compatible.img
-boot_profile=${BOOT_PROFILE:-legacy}
+boot_profile=${BOOT_PROFILE:-mainline-v2}
 case "$boot_profile" in
-    legacy) default_config=extlinux-legacy.conf ;;
-    mainline-v1) default_config=extlinux-mainline.conf ;;
-    mainline-v2) default_config=extlinux-mainline-v2.conf ;;
+    mainline-v1|mainline-v2) default_config=extlinux-$boot_profile.conf ;;
     *) echo "Unknown boot profile: $boot_profile" >&2; exit 1 ;;
 esac
 sector_size=512
@@ -28,10 +26,18 @@ mkdir -p "$build_dir" "$output_dir"
 donor=$(realpath "$donor")
 build_dir=$(realpath "$build_dir")
 output_dir=$(realpath "$output_dir")
+rootfs="$build_dir/rootfs"
+kernel_dtb="$rootfs/boot/dtbs/rockchip/rk3566-anbernic-rg353v.dtb"
 if [[ "$donor" == "$output_dir/$image_name" ]]; then
     echo 'The donor must be different from the output image.' >&2
     exit 1
 fi
+for path in "$rootfs/boot/Image" "$rootfs/boot/initrd.img" "$kernel_dtb"; do
+    if [[ ! -s "$path" ]]; then
+        echo "Missing required mainline boot artifact: $path" >&2
+        exit 1
+    fi
+done
 
 tmp_dir=$(mktemp -d "$build_dir/stock-compatible.XXXXXX")
 output_tmp=$(mktemp "$output_dir/.$image_name.XXXXXX")
@@ -92,64 +98,27 @@ if (( $(stat -c %s "$donor") < (boot_start + boot_size) * sector_size )); then
     exit 1
 fi
 
-# Extract the FAT partition to a temporary regular file. This keeps mtools
-# away from the original donor and works without mounting anything.
+# Extract the donor board DTB for its tested PWM brightness table. This keeps
+# mtools away from the original donor and works without mounting anything.
 source_boot="$tmp_dir/source-boot.fat"
-source_files="$tmp_dir/source-files"
-mkdir -p "$source_files"
 dd if="$donor" of="$source_boot" bs=512 skip="$boot_start" count="$boot_size" status=none
-mcopy -i "$source_boot" ::/Image "$source_files/Image"
-mcopy -i "$source_boot" ::/rk3566-OC.dtb "$source_files/rk3566-OC.dtb"
-legacy_dtb="$source_files/rk3566-OC.dtb"
+donor_dtb="$tmp_dir/rk3566-OC.dtb"
+mcopy -i "$source_boot" ::/rk3566-OC.dtb "$donor_dtb"
 
-model=$(fdtget "$legacy_dtb" / model)
+model=$(fdtget "$donor_dtb" / model)
 if [[ "$model" != *RG353V* ]]; then
     echo "Donor device tree is not an RG353V board: $model" >&2
     exit 1
 fi
 
-# Stage 1 boots the vendor kernel directly to Debian, so storage, ext4 and
-# the framebuffer must work without the donor's original initramfs/modules.
-python3 - "$source_files/Image" <<'PY'
-import gzip
-import pathlib
-import re
-import sys
-
-image = pathlib.Path(sys.argv[1]).read_bytes()
-if image[56:60] != b"ARM\x64":
-    sys.exit("Donor /Image is not a raw ARM64 Linux kernel.")
-
-version = re.search(rb"Linux version [^\x00\n]{1,256}", image)
-if version is None:
-    sys.exit("Could not identify the donor kernel version.")
-print("Donor kernel:", version.group().decode(errors="replace"))
-
-start = image.find(b"IKCFG_ST")
-end = image.find(b"IKCFG_ED", start)
-if start < 0 or end < 0:
-    sys.exit("The vendor kernel does not expose an embedded config to verify direct boot.")
-
-config = gzip.decompress(image[start + 8:end]).decode().splitlines()
-required = (
-    "MMC_BLOCK", "MMC_DW_ROCKCHIP", "EFI_PARTITION", "EXT4_FS",
-    "DEVTMPFS", "DEVTMPFS_MOUNT", "DRM_ROCKCHIP", "DRM_FBDEV_EMULATION",
-    "FRAMEBUFFER_CONSOLE", "VT_CONSOLE", "USB_HID",
-)
-missing = [symbol for symbol in required if f"CONFIG_{symbol}=y" not in config]
-if missing:
-    sys.exit("Missing built-in direct-boot drivers: " + ", ".join(missing))
-PY
-
-# Assemble the same rootfs and corrected vendor DTB as the validated in-place
-# conversion, but use fresh UUIDs for the new SD image. All files are staged.
-legacy_output="$tmp_dir/legacy"
+# Create a fresh Linux root filesystem. Keep persistent boot journals for
+# diagnostics and use modern ext4 features supported by the mainline kernel.
+install -d -m 2755 "$rootfs/var/log/journal"
+root_img="$tmp_dir/root.ext4"
 root_uuid=$(uuidgen)
-BUILD_DIR="$build_dir" OUTPUT_DIR="$legacy_output" LEGACY_DTB="$legacy_dtb" \
-    ROOT_UUID="$root_uuid" ROOT_PARTUUID="$root_partuuid" \
-    "$script_dir/assemble-legacy-rootfs.sh"
-
-root_img="$legacy_output/rg353v-stage1-rootfs.ext4"
+truncate -s 2784M "$root_img"
+mkfs.ext4 -F -L rootfs -U "$root_uuid" -m 0 -d "$rootfs" "$root_img"
+e2fsck -fn "$root_img"
 root_bytes=$(stat -c %s "$root_img")
 if (( root_bytes == 0 || root_bytes % sector_size != 0 )); then
     echo 'Debian root filesystem image is not sector aligned.' >&2
@@ -160,17 +129,44 @@ printf ', size=%s\n' "$root_sectors" >> "$new_table"
 
 boot_files="$tmp_dir/boot-files"
 mkdir -p "$boot_files/extlinux"
-cp "$source_files/Image" "$boot_files/Image"
-cp "$legacy_output/legacy-boot/rk3566-stage1-clean.dtb" "$boot_files/"
-cp "$legacy_output/legacy-boot/$default_config" "$boot_files/extlinux/extlinux.conf"
-cp "$legacy_output/legacy-boot/extlinux-legacy.conf" "$boot_files/extlinux/"
-# Keep both mainline panel variants and the legacy fallback available.
-cp "$legacy_output/legacy-boot/Image-mainline" "$boot_files/"
-cp "$legacy_output/legacy-boot/initrd-mainline.img" "$boot_files/"
-cp "$legacy_output/legacy-boot/rg353v-mainline.dtb" "$boot_files/"
-cp "$legacy_output/legacy-boot/rg353v-mainline-v2.dtb" "$boot_files/"
-cp "$legacy_output/legacy-boot/extlinux-mainline.conf" "$boot_files/extlinux/"
-cp "$legacy_output/legacy-boot/extlinux-mainline-v2.conf" "$boot_files/extlinux/"
+cp "$rootfs/boot/Image" "$boot_files/Image"
+cp -L "$rootfs/boot/initrd.img" "$boot_files/initrd.img"
+cp "$kernel_dtb" "$boot_files/rg353v-mainline-v1.dtb"
+
+# The upstream RG353V DTB defaults to the V1 NV3051D panel. Build a V2
+# ST7703 variant with the same LCD supply, as in the upstream RG353PS DTB.
+mainline_v2_dtb="$boot_files/rg353v-mainline-v2.dtb"
+panel=/dsi@fe060000/panel@0
+cp "$kernel_dtb" "$mainline_v2_dtb"
+panel_supply=$(fdtget -t x "$mainline_v2_dtb" "$panel" vdd-supply)
+fdtput -t s "$mainline_v2_dtb" "$panel" compatible anbernic,rg353v-panel-v2
+fdtput -t x "$mainline_v2_dtb" "$panel" vcc-supply "$panel_supply"
+fdtput -t x "$mainline_v2_dtb" "$panel" iovcc-supply "$panel_supply"
+fdtput -d "$mainline_v2_dtb" "$panel" vdd-supply
+
+# Use the tested vendor PWM brightness curve on the V2 panel.
+vendor_brightness_levels=$(fdtget -t u "$donor_dtb" /backlight brightness-levels)
+read -r -a brightness_levels <<< "$vendor_brightness_levels"
+default_brightness=$(fdtget -t u "$donor_dtb" /backlight default-brightness-level)
+fdtput -t u "$mainline_v2_dtb" /backlight brightness-levels "${brightness_levels[@]}"
+fdtput -t u "$mainline_v2_dtb" /backlight default-brightness-level "$default_brightness"
+
+cat > "$boot_files/extlinux/extlinux-mainline-v1.conf" <<EOF
+LABEL Debian
+  LINUX /Image
+  INITRD /initrd.img
+  FDT /rg353v-mainline-v1.dtb
+  APPEND root=PARTUUID=$root_partuuid rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty0 consoleblank=0 loglevel=7 logo.nologo systemd.show_status=1
+EOF
+
+cat > "$boot_files/extlinux/extlinux-mainline-v2.conf" <<EOF
+LABEL Debian
+  LINUX /Image
+  INITRD /initrd.img
+  FDT /rg353v-mainline-v2.dtb
+  APPEND root=PARTUUID=$root_partuuid rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty0 consoleblank=0 quiet loglevel=3 logo.nologo systemd.show_status=false systemd.restore_state=0
+EOF
+cp "$boot_files/extlinux/$default_config" "$boot_files/extlinux/extlinux.conf"
 
 boot_img="$tmp_dir/boot.fat"
 truncate -s "$((boot_size * sector_size))" "$boot_img"

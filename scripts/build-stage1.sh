@@ -18,9 +18,9 @@ docker_arguments=(
     --mount "type=volume,source=$build_volume,target=/work/build"
 )
 donor_format=''
-boot_profile=${BOOT_PROFILE:-legacy}
+boot_profile=${BOOT_PROFILE:-mainline-v2}
 case "$boot_profile" in
-    legacy|mainline-v1|mainline-v2) ;;
+    mainline-v1|mainline-v2) ;;
     *) echo "Unknown boot profile: $boot_profile" >&2; exit 1 ;;
 esac
 if (( $# == 1 )); then
